@@ -316,14 +316,16 @@ public class SubtitleService extends Service {
             } catch (Throwable ignored) {
                 // LibVosk 内部也会尝试加载，这里只是多一层保险
             }
-            setBadge("首次准备模型，约 10 秒…");
-            File modelDir = ModelInstaller.ensure(this, "model-en", "model-en",
+            setBadge("首次准备模型，约 20 秒…");
+            // 目标目录名带 lgraph：升级大模型后强制重新复制，并清掉旧小模型目录
+            File modelDir = ModelInstaller.ensure(this, "model-en", "model-en-lgraph",
                     new ModelInstaller.Progress() {
                         @Override
                         public void onStep(String message) {
                             setBadge(message);
                         }
                     });
+            ModelInstaller.deleteRecursive(new File(getFilesDir(), "model-en"));
             setBadge("加载模型…");
             mVoskModel = new Model(modelDir.getAbsolutePath());
             mRecognizer = new Recognizer(mVoskModel, SAMPLE_RATE);

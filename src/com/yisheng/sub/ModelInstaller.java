@@ -103,7 +103,7 @@ public final class ModelInstaller {
         }
     }
 
-    private static void deleteRecursive(File f) {
+    public static void deleteRecursive(File f) {
         if (f.isDirectory()) {
             File[] children = f.listFiles();
             if (children != null) {
