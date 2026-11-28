@@ -16,6 +16,7 @@ import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -30,6 +31,8 @@ public class MainActivity extends Activity {
     private MediaProjectionManager mProjectionManager;
     private TextView mStatus;
     private Button mStartBtn;
+    private EditText mAppId;
+    private EditText mSecret;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -100,9 +103,10 @@ public class MainActivity extends Activity {
         root.addView(ver);
 
         root.addView(buildCard("怎么用", "点下面的按钮 → 系统问要不要录制或投放 → 选「立即开始」。\n然后切到抖音、B 站、播放器，随便放个英文视频。\n字幕条会浮在屏幕下方，可以按住上下拖。"));
-        root.addView(buildCard("现在能做什么", "手机本地先认出英文，再翻成中文，两行一起显示：大字是中文，小字是英文。\n全离线，不联网、不上传声音。"));
+        root.addView(buildCard("现在能做什么", "手机先认出英文，再翻成中文，两行一起显示：大字是中文，小字是英文。\n识别在本地（快、不耗流量），翻译优先走在线，断网自动退回本地。"));
+        root.addView(buildMtCard());
         root.addView(buildCard("想关掉它", "长按字幕条，或者回到这里点停止。"));
-        root.addView(buildCard("第一次会慢一点", "首次启动要把翻译模型搬到手机上，这次模型更大，约 30 秒。之后都很快。"));
+        root.addView(buildCard("第一次会慢一点", "首次启动要把离线翻译模型搬到手机上，约 30 秒，之后都很快。"));
 
         // 底部固定区：状态 + 两个按钮，永远在屏幕内
         LinearLayout bottom = new LinearLayout(this);
@@ -186,6 +190,93 @@ public class MainActivity extends Activity {
             dlg.show();
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 翻译设置卡片：可选的百度翻译 key，填了走在线、不填纯离线 */
+    private LinearLayout buildMtCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#111A2B"));
+        bg.setCornerRadius(dp(13));
+        card.setBackground(bg);
+        card.setPadding(dp(16), dp(14), dp(16), dp(15));
+
+        TextView l = new TextView(this);
+        l.setText("在线翻译（可选，翻译更准）");
+        l.setTextColor(Color.parseColor("#6EA8FF"));
+        l.setTextSize(12);
+        card.addView(l);
+
+        TextView b = new TextView(this);
+        b.setText("不填也行：走本地离线翻译，能懂但俚语会翻歪。\n填了百度翻译的 key，有网时翻译更准，断网自动退回本地。\n到 fanyi-api.baidu.com 免费开通「通用翻译」，就能拿到 APP ID 和密钥。");
+        b.setTextColor(Color.parseColor("#B9C8DF"));
+        b.setTextSize(13.5f);
+        b.setPadding(0, dp(7), 0, dp(8));
+        b.setLineSpacing(dp(4), 1f);
+        card.addView(b);
+
+        mAppId = new EditText(this);
+        mAppId.setHint("百度 APP ID");
+        mAppId.setTextColor(Color.parseColor("#EAF1FF"));
+        mAppId.setHintTextColor(Color.parseColor("#4E6284"));
+        mAppId.setTextSize(14);
+        mAppId.setSingleLine(true);
+        mAppId.setBackgroundColor(Color.parseColor("#0A1322"));
+        card.addView(mAppId, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+
+        mSecret = new EditText(this);
+        mSecret.setHint("密钥");
+        mSecret.setTextColor(Color.parseColor("#EAF1FF"));
+        mSecret.setHintTextColor(Color.parseColor("#4E6284"));
+        mSecret.setTextSize(14);
+        mSecret.setSingleLine(true);
+        mSecret.setBackgroundColor(Color.parseColor("#0A1322"));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        slp.topMargin = dp(8);
+        card.addView(mSecret, slp);
+
+        Button save = new Button(this);
+        save.setText("保存翻译设置");
+        save.setTextSize(15);
+        save.setTextColor(Color.parseColor("#08101F"));
+        GradientDrawable sbg = new GradientDrawable();
+        sbg.setColor(Color.parseColor("#6EA8FF"));
+        sbg.setCornerRadius(dp(10));
+        save.setBackground(sbg);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        blp.topMargin = dp(10);
+        card.addView(save, blp);
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String id = mAppId.getText().toString().trim();
+                String sec = mSecret.getText().toString().trim();
+                getSharedPreferences("mt", MODE_PRIVATE).edit()
+                        .putString("baidu_appid", id)
+                        .putString("baidu_secret", sec)
+                        .apply();
+                Toast.makeText(MainActivity.this,
+                        TextUtils.isEmpty(id) || TextUtils.isEmpty(sec)
+                                ? "已保存，将使用本地离线翻译"
+                                : "已保存，重新开始后生效（在线翻译）",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+
+        // 预填上次保存的 key
+        android.content.SharedPreferences sp = getSharedPreferences("mt", MODE_PRIVATE);
+        mAppId.setText(sp.getString("baidu_appid", ""));
+        mSecret.setText(sp.getString("baidu_secret", ""));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        card.setLayoutParams(lp);
+        return card;
     }
 
     private LinearLayout buildCard(String label, String body) {

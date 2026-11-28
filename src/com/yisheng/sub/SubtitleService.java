@@ -99,6 +99,9 @@ public class SubtitleService extends Service {
 
     private Thread mMtWorker;
     private volatile com.yisheng.mt.Translator mMt;
+    private volatile com.yisheng.mt.OnlineTranslator mOnline;
+    private volatile long mOnlineRetryAt;      // 熔断：此时间点前不再尝试在线
+    private int mOnlineFailCount;
     private final LinkedBlockingQueue<Job> mMtQueue = new LinkedBlockingQueue<Job>(3);
 
     private final SentenceSplitter mSplitter = new SentenceSplitter();
@@ -738,9 +741,10 @@ public class SubtitleService extends Service {
             @Override
             public void run() {
                 com.yisheng.mt.Translator t;
+                initOnline();
                 try {
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
-                    setBadge("准备翻译模型（首次约 10 秒）…");
+                    setBadge(mOnline != null ? "在线翻译就绪，加载离线兜底…" : "准备翻译模型（首次约 10 秒）…");
                     File dir = ModelInstaller.ensure(SubtitleService.this, "mt", "mt",
                             new ModelInstaller.Progress() {
                                 @Override
@@ -752,7 +756,7 @@ public class SubtitleService extends Service {
                     int th = Math.min(4, Runtime.getRuntime().availableProcessors());
                     t = new com.yisheng.mt.Translator(dir, th, 2);
                     mMt = t;
-                    setBadge("正在听…（中英）");
+                    setBadge(mOnline != null ? "正在听…（在线翻译）" : "正在听…（离线翻译）");
                 } catch (Throwable e) {
                     Log.e(TAG, "翻译模型加载失败", e);
                     CrashGuard.save(SubtitleService.this, "loadTranslator", e);
@@ -785,7 +789,7 @@ public class SubtitleService extends Service {
                     String zh;
                     long tMt = System.nanoTime();
                     try {
-                        zh = t.translate(job.text);
+                        zh = translateHybrid(t, job.text);
                     } catch (Throwable e) {
                         zh = null;
                     }
@@ -800,6 +804,44 @@ public class SubtitleService extends Service {
             }
         }, "mt-worker");
         mMtWorker.start();
+    }
+
+    /** 从首页设置里读百度翻译 key，配了就构造在线翻译器，没配保持 null 走纯离线 */
+    private void initOnline() {
+        try {
+            android.content.SharedPreferences sp =
+                    getSharedPreferences("mt", Context.MODE_PRIVATE);
+            String appId = sp.getString("baidu_appid", "");
+            String secret = sp.getString("baidu_secret", "");
+            if (appId != null && !appId.trim().isEmpty()
+                    && secret != null && !secret.trim().isEmpty()) {
+                mOnline = new com.yisheng.mt.OnlineTranslator(appId.trim(), secret.trim(), 3000);
+            }
+        } catch (Throwable ignored) {
+            mOnline = null;
+        }
+    }
+
+    /** 在线优先、离线兜底：在线失败（断网/限流/未配 key）退回本地模型；连续失败熔断 30 秒别傻等 */
+    private String translateHybrid(com.yisheng.mt.Translator local, String text) {
+        com.yisheng.mt.OnlineTranslator on = mOnline;
+        long now = System.currentTimeMillis();
+        if (on != null && now >= mOnlineRetryAt) {
+            String zh = on.translate(text);
+            if (zh != null && !zh.isEmpty()) {
+                mOnlineFailCount = 0;
+                return zh;
+            }
+            if (on.wasLocallyRateLimited()) {
+                return local != null ? local.translate(text) : null;
+            }
+            mOnlineFailCount++;
+            if (mOnlineFailCount >= 3) {
+                mOnlineRetryAt = now + 30000;
+                mOnlineFailCount = 0;
+            }
+        }
+        return local != null ? local.translate(text) : null;
     }
 
     private void applyZh(final long id, final long version, final String zh) {

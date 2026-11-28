@@ -102,4 +102,6 @@ java -cp "sim/out;deps/ort-java.jar" com.yisheng.sub.Harness deps/mt sim/resultN
 
 ## 十、发布流程备忘
 
-1. 改代码 → 2. PC 模拟验证（第七节命令）→ 3. bump `versionCode`/`versionName` → 4. `bash build-sub.sh` → 5. `cp yisheng-<v>.apk web/` + 删旧包 → 6. 更新 `web/index.html` 的下载链接/说明/SHA256 → 7. `workbuddy_sites_deploy` 重新发布（复用 appId，链接不变）→ 8. 检查 `.genie` 的 `appType=web`。
+1. 改代码 → 2. PC 模拟验证（第七节命令）→ 3. bump `versionCode`/`versionName`（**小改动可用 1.81/1.82 这种小版本号，不必等大版本**）→ 4. `bash build-sub.sh` → 5. `cp yisheng-<v>.apk web/` + 删旧包 → 6. 更新 `web/index.html` 的下载链接/说明/SHA256 → 7. `workbuddy_sites_deploy` 重新发布 → 8. 检查 `.genie` 的 `appType=web`。
+
+**⚠️ 关键：每次发版的下载链接必须不同。** 在分享链接末尾追加版本参数 `&v=<versionCode>`（如 1.8 → `&v=18`、1.81 → `&v=181`），让完整 URL 唯一，否则手机浏览器/微信会按 URL 缓存下载页和 APK，用户下载不到新版本。APK 文件名也要继续带版本号。
