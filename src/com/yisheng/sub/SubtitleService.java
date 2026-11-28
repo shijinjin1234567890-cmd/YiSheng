@@ -1,0 +1,1382 @@
+package com.yisheng.sub;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioPlaybackCaptureConfiguration;
+import android.media.AudioRecord;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.DisplayMetrics;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.vosk.Model;
+import org.vosk.Recognizer;
+
+import java.io.File;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+public class SubtitleService extends Service {
+
+    private static final String TAG = "SubtitleService";
+
+    public static final String ACTION_START = "com.yisheng.sub.START";
+    public static final String ACTION_STOP = "com.yisheng.sub.STOP";
+    public static final String EXTRA_CODE = "code";
+    public static final String EXTRA_DATA = "data";
+
+    public static volatile String STATUS = "";
+    public static volatile boolean RUNNING = false;
+
+    private static final int SAMPLE_RATE = 16000;
+    private static final int CHUNK = 1600;           // 100ms
+    private static final int IDLE_MS = 1600;         // 连续静音多久进入待机（不喂音频）
+    private static final int PAUSE_FLUSH_MS = 900;   // 真停顿多久就把攒着的尾巴交出去
+    private static final long OPEN_MS = 6000;        // 半句话在这么久内等到了下半句，就合并成一行
+    private static final long MERGE_MS = 5200;       // 短尾巴并入上一行的时间窗（要盖住「说完+停顿」）
+    private static final int MERGE_MAX_WORDS = 7;    // 只有这么短的尾巴才值得并进去
+    private static final int MERGE_CAP = 24;         // 并完不超过这么多词，否则放它当新的一行
+
+    // 识别器自己的断句参数：0.35 秒停顿就收尾、最长 3 秒切一段。
+    // 它切得碎没关系——下面的 SentenceSplitter 会把这些碎片重新拼回完整的句子。
+    // 3 秒是个平衡点：再长就要等它吐字，再短则会话上下文不够、词识别率下降。
+    private static final float EP_START_MAX = 3.0f;
+    private static final float EP_END = 0.35f;
+    private static final float EP_MAX = 3.0f;
+
+    private static final int NOTIF_ID = 2001;
+    private static final String CHANNEL = "subtitle";
+
+    /** 拟声/语气词：BGM 被模型「听」成词时，基本都是这几个，单独出现就直接丢掉 */
+    private static final HashSet<String> FILLER = new HashSet<String>(Arrays.asList(
+            "oh", "ah", "uh", "um", "hmm", "mm", "mmm", "yeah", "yea", "ya", "na",
+            "la", "da", "doo", "ha", "haha", "woo", "ooh", "aah", "eh", "huh", "sh",
+            "ss", "mmm", "ahh", "ohh", "hm", "mah", "bah", "dah", "lah", "nah"));
+
+    private MediaProjection mProjection;
+    private VirtualDisplay mVirtualDisplay;
+    private ImageReader mImageReader;
+    private AudioRecord mRecord;
+    private Model mVoskModel;
+    private Recognizer mRecognizer;
+    private Thread mWorker;
+    private volatile boolean mRunning;
+
+    private Thread mMtWorker;
+    private volatile com.yisheng.mt.Translator mMt;
+    private final LinkedBlockingQueue<Job> mMtQueue = new LinkedBlockingQueue<Job>(3);
+
+    private final SentenceSplitter mSplitter = new SentenceSplitter();
+
+    private WindowManager mWindowManager;
+    private View mOverlay;
+    private LinearLayout mScroll;
+    private TextView mPartial;
+    private TextView mBadge;
+    private TextView mHint;
+
+    // 横竖屏：横屏时字号小一点、字幕条贴更低，别把画面压掉一大块
+    private boolean mLandscape;
+    private int mUserDy;                 // 用户在默认高度基础上拖出来的偏移
+    private DisplayManager.DisplayListener mDisplayListener;
+
+    // 每条字幕一个自增 id，翻译回来时按 id 精确填回那一行，绝不串行
+    private long mSeq;
+    // 「还开着的一行」：这句语法上没说完，后面接着说的内容并到这一行里
+    private long mOpenId;
+    private long mOpenAt;
+    private String mOpenText;
+    // 刚上屏的那一行：短尾巴（"in paris next spring"）如果明显是接着它说的，并进去
+    private long mLastId;
+    private long mLastAt;
+    private String mLastText;
+    private final HashMap<Long, TextView> mZhById = new HashMap<Long, TextView>();
+    private final HashMap<Long, TextView> mEnById = new HashMap<Long, TextView>();
+    private final HashMap<Long, View> mItemById = new HashMap<Long, View>();
+    private final HashMap<Long, Long> mTextVersion = new HashMap<Long, Long>();
+    private final ArrayDeque<Long> mOrder = new ArrayDeque<Long>();
+
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private long mLastUiAt;
+
+    private static final class Job {
+        final long id;
+        final String text;
+        final long version;
+        final long queuedAt;
+
+        Job(long id, String text, long version) {
+            this.id = id;
+            this.text = text;
+            this.version = version;
+            this.queuedAt = System.currentTimeMillis();
+        }
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        CrashGuard.install(getApplicationContext());
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        try {
+            return handleStart(intent);
+        } catch (Throwable t) {
+            Log.e(TAG, "服务启动崩溃", t);
+            CrashGuard.save(this, "SubtitleService.onStartCommand", t);
+            setBadge("启动失败：" + t.getClass().getSimpleName());
+            return START_NOT_STICKY;
+        }
+    }
+
+    private int handleStart(Intent intent) {
+        if (intent == null) {
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP.equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!ACTION_START.equals(intent.getAction())) {
+            return START_NOT_STICKY;
+        }
+
+        startForegroundCompat();
+        showOverlay();
+        setBadge("正在启动…");
+
+        int code = intent.getIntExtra(EXTRA_CODE, 0);
+        Intent data;
+        if (Build.VERSION.SDK_INT >= 33) {
+            data = intent.getParcelableExtra(EXTRA_DATA, Intent.class);
+        } else {
+            data = intent.getParcelableExtra(EXTRA_DATA);
+        }
+        if (!beginProjection(code, data)) {
+            return START_NOT_STICKY;
+        }
+
+        mRunning = true;
+        RUNNING = true;
+        mWorker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                prepareAndRun();
+            }
+        }, "subtitle-worker");
+        mWorker.start();
+        return START_NOT_STICKY;
+    }
+
+    private void startForegroundCompat() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL, "实时字幕", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        }
+        Notification n = buildNotification();
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+            } catch (Throwable t) {
+                // 有些 ROM 在还没拿到投屏授权前拒绝带 mediaProjection 类型，先退成普通前台服务
+                Log.w(TAG, "带类型的前台服务被拒，改用普通前台服务", t);
+                startForeground(NOTIF_ID, n);
+            }
+        } else {
+            startForeground(NOTIF_ID, n);
+        }
+    }
+
+    private Notification buildNotification() {
+        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL)
+                : new Notification.Builder(this);
+        b.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("译声 · 实时字幕")
+                .setContentText("正在为屏幕上的声音生成字幕")
+                .setOngoing(true);
+        return b.build();
+    }
+
+    /** 拿到投屏会话之后，再把前台服务类型补成 mediaProjection（Android 14 需要） */
+    private void upgradeForegroundType() {
+        if (Build.VERSION.SDK_INT < 29) {
+            return;
+        }
+        try {
+            startForeground(NOTIF_ID, buildNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        } catch (Throwable t) {
+            Log.w(TAG, "补前台服务类型失败（不致命）", t);
+        }
+    }
+
+    private boolean beginProjection(int resultCode, Intent data) {
+        if (data == null || resultCode == 0) {
+            fail("录屏授权数据丢失，请回应用重新开始");
+            return false;
+        }
+        MediaProjectionManager mpm =
+                (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        try {
+            mProjection = mpm.getMediaProjection(resultCode, data);
+        } catch (Exception e) {
+            fail("建立录屏会话失败：" + e.getMessage());
+            return false;
+        }
+        if (mProjection == null) {
+            fail("系统拒绝了录屏会话");
+            return false;
+        }
+        mProjection.registerCallback(new MediaProjection.Callback() {
+            @Override
+            public void onStop() {
+                stopSelf();
+            }
+        }, mHandler);
+
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        mImageReader = ImageReader.newInstance(2, 2, PixelFormat.RGBA_8888, 2);
+        try {
+            mVirtualDisplay = mProjection.createVirtualDisplay(
+                    "yisheng-sub", 2, 2, dm.densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    mImageReader.getSurface(), null, mHandler);
+        } catch (Exception e) {
+            fail("创建虚拟显示失败：" + e.getMessage());
+            return false;
+        }
+        upgradeForegroundType();
+        return true;
+    }
+
+    private void prepareAndRun() {
+        try {
+            String[] abis = Build.SUPPORTED_ABIS;
+            boolean arm64 = false;
+            for (String a : abis) {
+                if ("arm64-v8a".equals(a)) {
+                    arm64 = true;
+                }
+            }
+            if (!arm64) {
+                fail("这台手机是 32 位架构，跑不了识别库（" + TextUtils.join("/", abis) + "）");
+                return;
+            }
+            try {
+                System.loadLibrary("vosk");
+            } catch (Throwable ignored) {
+                // LibVosk 内部也会尝试加载，这里只是多一层保险
+            }
+            setBadge("首次准备模型，约 10 秒…");
+            File modelDir = ModelInstaller.ensure(this, "model-en", "model-en",
+                    new ModelInstaller.Progress() {
+                        @Override
+                        public void onStep(String message) {
+                            setBadge(message);
+                        }
+                    });
+            setBadge("加载模型…");
+            mVoskModel = new Model(modelDir.getAbsolutePath());
+            mRecognizer = new Recognizer(mVoskModel, SAMPLE_RATE);
+            // 打开词级输出：只有拿到每个词的置信度，才能把背景音乐「听」出来的
+            // 幻觉词挡在门外（BGM 产生的词置信度普遍很低）。
+            mRecognizer.setWords(true);
+            // 故意让识别器切得「碎」：0.35 秒停顿就收尾、最长 3 秒切一段。
+            // 它切在哪不重要，句子边界由 SentenceSplitter 按句法重新决定。
+            try {
+                mRecognizer.setEndpointerDelays(EP_START_MAX, EP_END, EP_MAX);
+            } catch (Throwable ignored) {
+                // 老 native 库没有这个接口也能跑，只是碎片会稀一点
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "模型准备失败", t);
+            CrashGuard.save(this, "prepareAndRun", t);
+            fail("模型准备失败：" + t.getClass().getSimpleName());
+            return;
+        }
+        if (!mRunning) {
+            return;
+        }
+        if (!startAudio()) {
+            return;
+        }
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
+        setBadge("正在听…");
+        startTranslation();
+
+        short[] buffer = new short[CHUNK];
+        // 底噪估计：旧代码只在「比底噪更安静」时才更新，等于只降不升，
+        // 于是小音量语音被判成静音、嘈杂环境又永远不待机。改成快降慢升。
+        float noiseFloor = 120f;
+        int quietMs = 0;
+        boolean active = false;
+        long lastFinalAt = 0;
+
+        while (mRunning) {
+            int n;
+            try {
+                n = mRecord.read(buffer, 0, buffer.length);
+            } catch (Exception e) {
+                break;
+            }
+            if (n <= 0) {
+                if (n == AudioRecord.ERROR_DEAD_OBJECT) {
+                    break;
+                }
+                continue;
+            }
+
+            long sum = 0;
+            for (int i = 0; i < n; i++) {
+                int v = buffer[i];
+                sum += (long) v * v;
+            }
+            int rms = (int) Math.sqrt((double) sum / Math.max(1, n));
+
+            if (rms < noiseFloor) {
+                // 更安静 → 立刻跟下去，环境一变就适应
+                noiseFloor += (rms - noiseFloor) * 0.30f;
+            } else if (rms < noiseFloor * 1.35f) {
+                // 只吸收「贴着底噪」的平稳声音（BGM 就是这种）：
+                // 慢慢把它当背景，于是音乐不再触发识别。
+                // 起伏的人声远高于 1.35 倍底噪，不会把底噪顶上去。
+                noiseFloor += (rms - noiseFloor) * 0.015f;
+            }
+            if (noiseFloor < 25f) {
+                noiseFloor = 25f;
+            }
+            if (noiseFloor > 2200f) {
+                noiseFloor = 2200f;
+            }
+            // 2.2 倍底噪 = 约 7dB，语音和背景的分界线；绝对下限只留 80，
+            // 保证「抖音音量开很小」也能进得来
+            int gate = Math.max(80, (int) (noiseFloor * 2.2f));
+            boolean voiced = rms > gate;
+            long now = System.currentTimeMillis();
+
+            if (voiced) {
+                quietMs = 0;
+                if (!active) {
+                    active = true;
+                    setBadge("正在听…");
+                }
+            } else {
+                quietMs += n * 1000 / SAMPLE_RATE;
+            }
+
+            if (!active) {
+                continue;
+            }
+
+            // 说话人真的停下来了 —— 这是最可靠的句子边界，比任何计时器都准。
+            // 但要等识别器先把这一段吐出来（lastFinalAt 刚更新过），否则会把半句当成整句。
+            if (quietMs >= PAUSE_FLUSH_MS && !mSplitter.isEmpty()
+                    && (now - lastFinalAt <= 500 || quietMs >= 1500)) {
+                flushRest(quietMs);
+            }
+            if (quietMs >= IDLE_MS) {
+                flushRest(quietMs);
+                active = false;
+                setBadge("待机中（安静）");
+                continue;
+            }
+
+            boolean end;
+            long t0 = System.nanoTime();
+            try {
+                end = mRecognizer.acceptWaveForm(buffer, n);
+            } catch (Exception e) {
+                continue;
+            }
+            long cost = (System.nanoTime() - t0) / 1000000L;
+            mAsrMs = mAsrMs == 0 ? cost : (mAsrMs * 4 + cost) / 5;
+            if (++mPerfTick % 10 == 0) {
+                publishPerf();
+            }
+
+            if (end) {
+                lastFinalAt = now;
+                String json = mRecognizer.getResult();
+                String frag = pick(json, "text");
+                if (frag != null && !frag.trim().isEmpty()) {
+                    float conf = avgConf(json);
+                    mConf = mConf == 0f ? conf : (mConf * 4 + conf) / 5f;
+                    if (acceptFragment(frag, conf)) {
+                        mRejectRun = 0;
+                        mSplitter.push(frag);
+                        drainSentences();
+                    } else if (++mRejectRun >= 4) {
+                        // 连续好几段都不可信：这段基本是音乐/噪音，
+                        // 把它攒着的半句一起丢掉，免得吐出一句残缺的话
+                        mRejectRun = 0;
+                        mSplitter.clear();
+                    }
+                }
+            } else if (++mPartialTick % 3 == 0) {
+                pushPartial(pick(mRecognizer.getPartialResult(), "partial"));
+            }
+        }
+        setBadge("已停止");
+    }
+
+    /** 把分句器里已经断好的句子全部取出来 */
+    private void drainSentences() {
+        String s;
+        while ((s = mSplitter.pollReady()) != null) {
+            // 结构断点：这是「一句话说完了」的地方，不要跟上一行合并
+            commitSentence(s, true);
+        }
+    }
+
+    /** 停顿到了：剩下多少都交出去（但要先确认它是一句完整的话，见 SentenceSplitter） */
+    private void flushRest(int quietMs) {
+        String s = mSplitter.takeRest(quietMs);
+        if (s != null && !s.trim().isEmpty()) {
+            // 停顿交出来的尾巴：可能只是没说完，允许后面接着并进来
+            commitSentence(s, false);
+        }
+    }
+
+    private int mPartialTick;
+
+    // 性能读数（滑动平均），显示在字幕条最下面那行小字
+    private long mAsrMs, mMtMs, mMtLatencyMs;
+    private float mConf;
+    private int mRejectRun;
+    private int mPerfTick;
+
+    /** 取这一段的平均置信度；没有词级数据时当作可信 */
+    private static float avgConf(String json) {
+        try {
+            JSONArray arr = new JSONObject(json).optJSONArray("result");
+            if (arr == null || arr.length() == 0) {
+                return 1f;
+            }
+            float sum = 0f;
+            int n = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject w = arr.optJSONObject(i);
+                if (w == null) {
+                    continue;
+                }
+                sum += (float) w.optDouble("conf", 1.0);
+                n++;
+            }
+            return n == 0 ? 1f : sum / n;
+        } catch (Exception e) {
+            return 1f;
+        }
+    }
+
+    /**
+     * 背景音乐被「听成」词的时候，出来的一定是又短又虚的碎片。
+     * 两条判据：极短且置信度低、或者整段置信度都不及格；再叠一层纯拟声词过滤。
+     */
+    private static boolean acceptFragment(String text, float conf) {
+        String t = text.trim();
+        int words = wordCount(t);
+        if (words <= 2 && conf < 0.62f) {
+            return false;
+        }
+        if (conf < 0.45f) {
+            return false;
+        }
+        return !isFillerOnly(t);
+    }
+
+    private static boolean isFillerOnly(String text) {
+        String[] ws = text.trim().split(" ");
+        if (ws.length == 0) {
+            return true;
+        }
+        for (int i = 0; i < ws.length; i++) {
+            String w = ws[i].replaceAll("[^a-z'-]", "");
+            if (w.isEmpty() || !FILLER.contains(w)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static int wordCount(String s) {
+        return Text.wordCount(s);
+    }
+
+    private void publishPerf() {
+        StringBuilder sb = new StringBuilder("识别 ").append(mAsrMs).append("ms");
+        if (mMtMs > 0) {
+            sb.append(" · 推理 ").append(mMtMs).append("ms / 总延迟 ").append(mMtLatencyMs).append("ms");
+        }
+        if (mConf > 0f) {
+            sb.append(" · 可信 ").append(Math.round(mConf * 100)).append("%");
+        }
+        sb.append(" · 队列 ").append(mMtQueue.size());
+        setPerf(sb.toString());
+    }
+
+    private boolean startAudio() {
+        try {
+            AudioPlaybackCaptureConfiguration config =
+                    new AudioPlaybackCaptureConfiguration.Builder(mProjection)
+                            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                            .build();
+            AudioFormat format = new AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .build();
+            int minBuf = AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            mRecord = new AudioRecord.Builder()
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(Math.max(minBuf * 2, 16384))
+                    .setAudioPlaybackCaptureConfig(config)
+                    .build();
+            if (mRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                fail("录音器初始化失败");
+                return false;
+            }
+            mRecord.startRecording();
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "启动音频失败", t);
+            fail("抓声音失败：" + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private String pick(String json, String key) {
+        try {
+            return new JSONObject(json).optString(key, "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 交出一句完整的话：立刻上屏英文，中文等翻译回来按 id 填进同一行 */
+    private void commitSentence(String raw, boolean structural) {
+        final String text = forMt(raw);
+        if (text.isEmpty()) {
+            return;
+        }
+        final boolean fromCut = structural;
+        mHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (mScroll == null) {
+                    return;
+                }
+                long now = System.currentTimeMillis();
+                // 两种「并回上一行」的情况：
+                //   ① 上一条其实没说完（我们压不住、先放出来了）→ 接成一句重新翻译；
+                //   ② 这一条是个短尾巴（"in paris next spring" / "before the end of this week"），
+                //      开头是 of / in / that / but 这种明显接话的词。
+                // 断句器主动切出来的整句（fromCut）不参与，否则会把两句独立的话粘一起。
+                long target = 0;
+                String base = null;
+                if (!fromCut) {
+                    if (mOpenId != 0 && mOpenText != null && now - mOpenAt < OPEN_MS
+                            && mEnById.containsKey(mOpenId)) {
+                        target = mOpenId;
+                        base = mOpenText;
+                    } else if (mLastId != 0 && mLastText != null && now - mLastAt <= MERGE_MS
+                            && wordCount(text) <= MERGE_MAX_WORDS
+                            && wordCount(mLastText) + wordCount(text) <= MERGE_CAP
+                            && startsContinuation(text) && mEnById.containsKey(mLastId)) {
+                        target = mLastId;
+                        base = mLastText;
+                    }
+                }
+                if (target != 0) {
+                    String merged = stripTail(base) + " " + text;
+                    if (wordCount(merged) <= 32) {
+                        applyEntry(target, merged);
+                        enqueueMt(target, merged);
+                        mLastId = target;
+                        mLastText = merged;
+                        mLastAt = now;
+                        if (SentenceSplitter.isComplete(merged)) {
+                            mOpenId = 0;
+                            mOpenText = null;
+                        } else {
+                            mOpenId = target;
+                            mOpenText = merged;
+                            mOpenAt = now;
+                        }
+                        return;
+                    }
+                }
+                long id = newEntry(text, mMt != null ? "···" : "");
+                enqueueMt(id, text);
+                mLastId = id;
+                mLastText = text;
+                mLastAt = now;
+                if (fromCut || SentenceSplitter.isComplete(text)) {
+                    mOpenId = 0;
+                    mOpenText = null;
+                } else {
+                    // 记下来：下一段如果还是接着它说的，就合并
+                    mOpenId = id;
+                    mOpenText = text;
+                    mOpenAt = now;
+                }
+            }
+        });
+    }
+
+    private void enqueueMt(long id, String text) {
+        Long previous = mTextVersion.get(id);
+        long version = previous == null ? 1 : previous + 1;
+        mTextVersion.put(id, version);
+        Job job = new Job(id, text, version);
+        if (!mMtQueue.offer(job)) {
+            Job dropped = mMtQueue.poll();
+            mMtQueue.offer(job);
+            // 被挤掉的句子不会再翻，把它的「···」占位清掉，别挂 15 秒像卡死
+            if (dropped != null) {
+                clearPlaceholder(dropped.id);
+            }
+        }
+    }
+
+    /** 清掉某句还没等到翻译的中文占位 */
+    private void clearPlaceholder(long id) {
+        TextView v = mZhById.get(id);
+        if (v != null && "···".contentEquals(v.getText())) {
+            v.setText("");
+        }
+    }
+
+    /** 把某一行原地换成新的英文，中文回到占位，等重新翻译 */
+    private void applyEntry(long id, String en) {
+        TextView zh = mZhById.get(id);
+        TextView enView = mEnById.get(id);
+        if (enView != null) {
+            enView.setText(en);
+        }
+        if (zh != null) {
+            zh.setText("···");
+        }
+        View item = mItemById.get(id);
+        if (item != null) {
+            item.animate().cancel();
+            item.setAlpha(1f);
+            item.setTranslationY(0f);
+        }
+    }
+
+    static boolean startsContinuation(String text) {
+        return Text.startsContinuation(text);
+    }
+
+    static String stripTail(String s) {
+        return Text.stripTail(s);
+    }
+
+    /** 补大写、补句号：翻译模型是按「正常句子」训练的，这样比裸词串准 */
+    static String forMt(String s) {
+        // 真正的实现在 Text / NounFix，这样 PC 模拟器跑的是同一份代码
+        return Text.forMt(s);
+    }
+
+    /** 翻译线程：模型准备得慢，先让英文照常出，准备好后再补中文 */
+    private void startTranslation() {
+        if (mMtWorker != null) {
+            return;
+        }
+        mMtWorker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                com.yisheng.mt.Translator t;
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
+                    setBadge("准备翻译模型（首次约 10 秒）…");
+                    File dir = ModelInstaller.ensure(SubtitleService.this, "mt", "mt",
+                            new ModelInstaller.Progress() {
+                                @Override
+                                public void onStep(String message) {
+                                    setBadge(message);
+                                }
+                            });
+                    setBadge("加载翻译模型…");
+                    int th = Math.min(4, Runtime.getRuntime().availableProcessors());
+                    t = new com.yisheng.mt.Translator(dir, th, 2);
+                    mMt = t;
+                    setBadge("正在听…（中英）");
+                } catch (Throwable e) {
+                    Log.e(TAG, "翻译模型加载失败", e);
+                    CrashGuard.save(SubtitleService.this, "loadTranslator", e);
+                    setBadge("翻译不可用，只显示英文（" + e.getClass().getSimpleName() + "）");
+                    mHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            // 把占位的「···」清掉，只留英文，别让人以为卡住了
+                            for (TextView v : mZhById.values()) {
+                                v.setText("");
+                            }
+                        }
+                    });
+                    return;
+                }
+                while (mRunning) {
+                    Job job;
+                    try {
+                        job = mMtQueue.poll(300, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException e) {
+                        break;
+                    }
+                    if (job == null) {
+                        continue;
+                    }
+                    String zh;
+                    long tMt = System.nanoTime();
+                    try {
+                        zh = t.translate(job.text);
+                    } catch (Throwable e) {
+                        zh = null;
+                    }
+                    long mtCost = (System.nanoTime() - tMt) / 1000000L;
+                    mMtMs = mMtMs == 0 ? mtCost : (mMtMs * 4 + mtCost) / 5;
+                    mMtLatencyMs = System.currentTimeMillis() - job.queuedAt;
+                    publishPerf();
+                    if (zh != null && !zh.isEmpty()) {
+                        applyZh(job.id, job.version, zh);
+                    }
+                }
+            }
+        }, "mt-worker");
+        mMtWorker.start();
+    }
+
+    private void applyZh(final long id, final long version, final String zh) {
+        mHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                Long current = mTextVersion.get(id);
+                if (current == null || current.longValue() != version) return;
+                TextView v = mZhById.get(id);
+                if (v != null) {
+                    v.setText(zh);
+                }
+            }
+        });
+    }
+
+    /** 正在听的英文，只留尾巴，一提交就清空 */
+    private void pushPartial(String p) {
+        if (p == null || p.trim().isEmpty()) {
+            return;
+        }
+        final String t = tail(p.trim());
+        if (t.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - mLastUiAt < 150) {
+            return;
+        }
+        mLastUiAt = now;
+        mHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (mPartial != null) {
+                    // 前面加个标记：这行是「还在听」，不是一句没翻译的台词
+                    mPartial.setText("▸ " + t);
+                }
+            }
+        });
+    }
+
+    private static String tail(String s) {
+        if (s.length() <= 70) {
+            return s;
+        }
+        int cut = s.lastIndexOf(' ', s.length() - 65);
+        return "… " + s.substring(cut > 0 ? cut + 1 : s.length() - 60);
+    }
+
+    // ===== 滚动字幕 =====
+
+    private long newEntry(String en, String zh) {
+        long id = ++mSeq;
+
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setPadding(0, dp(2), 0, dp(7));
+
+        TextView zhView = new TextView(this);
+        zhView.setText(zh);
+        zhView.setTextColor(Color.parseColor("#F5F9FF"));
+        zhView.setTextSize(mLandscape ? 13 : 16);
+        zhView.setLineSpacing(dp(1), 1f);
+        zhView.setMaxLines(3);
+        zhView.setEllipsize(TextUtils.TruncateAt.END);
+        // 底板透光了，字得自己带一圈投影，压在亮画面上也不会糊
+        zhView.setShadowLayer(dp(3), 0, dp(1), 0xE6000000);
+        item.addView(zhView);
+
+        TextView enView = new TextView(this);
+        enView.setText(en);
+        enView.setTextColor(Color.parseColor("#8AA2C8"));
+        enView.setTextSize(mLandscape ? 9 : 11);
+        enView.setMaxLines(1);
+        enView.setEllipsize(TextUtils.TruncateAt.END);
+        enView.setPadding(0, dp(2), 0, 0);
+        enView.setShadowLayer(dp(2), 0, dp(1), 0xCC000000);
+        item.addView(enView);
+
+        mZhById.put(id, zhView);
+        mTextVersion.put(id, 0L);
+        mEnById.put(id, enView);
+        mItemById.put(id, item);
+        mOrder.addLast(id);
+
+        if (mPartial != null) {
+            mPartial.setText("");
+        }
+        scrollIn(item);
+        watchPlaceholder(id);
+        return id;
+    }
+
+    /** 翻译排队被挤掉时，占位的「···」不能永远挂着，否则看着像卡死 */
+    private void watchPlaceholder(final long id) {
+        mScroll.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                TextView v = mZhById.get(id);
+                if (v != null && "···".contentEquals(v.getText())) {
+                    v.setText("");
+                }
+            }
+        }, 15000);
+    }
+
+    /** 新的一行从底部推上来，上边的整体上移——就是视频字幕的滚动感 */
+    private void scrollIn(final LinearLayout item) {
+        // 第一条真字幕进来：撤掉「等待画面出声」的占位，并把视口撑到两条高。
+        // 高度变化和 addView 落在同一帧，只会布局一次，不会闪。
+        if (mHint != null) {
+            mScroll.removeView(mHint);
+            mHint = null;
+        }
+        setViewportHeight(viewportHeight());
+        mScroll.addView(item);
+        mScroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                ViewTreeObserver vto = mScroll.getViewTreeObserver();
+                if (vto.isAlive()) {
+                    vto.removeOnPreDrawListener(this);
+                }
+                int h = item.getHeight();
+                if (h <= 0) {
+                    h = dp(54);
+                }
+                int count = mScroll.getChildCount();
+                for (int i = 0; i < count - 1; i++) {
+                    View c = mScroll.getChildAt(i);
+                    compact(c);
+                    c.animate().cancel();
+                    c.setTranslationY(c.getTranslationY() + h);
+                    // 越旧越淡：只有最新一句是「当前台词」，上一条留作对照，再往上就该退场了
+                    float a = (i == count - 2) ? 0.95f : 0.85f;
+                    c.animate().translationY(0f).alpha(a)
+                            .setDuration(210)
+                            .setInterpolator(new DecelerateInterpolator())
+                            .start();
+                }
+                item.setAlpha(0.15f);
+                item.setTranslationY(h);
+                item.animate().translationY(0f).alpha(1f)
+                        .setDuration(210)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .start();
+                return true;
+            }
+        });
+        pruneLater();
+    }
+
+    /** 顶部那些早就被裁出可视区的行定期清掉，避免 View 越堆越多 */
+    private void pruneLater() {
+        mScroll.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                while (mOrder.size() > 4) {
+                    long old = mOrder.removeFirst();
+                    View v = mItemById.remove(old);
+                    mZhById.remove(old);
+                    mTextVersion.remove(old);
+                    mEnById.remove(old);
+                    if (old == mOpenId) {
+                        mOpenId = 0;
+                        mOpenText = null;
+                    }
+                    if (old == mLastId) {
+                        mLastId = 0;
+                        mLastText = null;
+                    }
+                    if (v != null) {
+                        mScroll.removeView(v);
+                    }
+                }
+            }
+        }, 340);
+    }
+
+    /**
+     * 上一条退成「一行小注」：只留中文一行、英文收起。
+     * 字幕框就不会被历史台词越撑越高，画面被压住的面积小一半。
+     */
+    private void compact(View item) {
+        if (!(item instanceof LinearLayout)) {
+            return;
+        }
+        LinearLayout ll = (LinearLayout) item;
+        if (ll.getChildCount() < 2) {
+            return;
+        }
+        View en = ll.getChildAt(1);
+        if (en.getVisibility() == View.GONE) {
+            return;
+        }
+        en.setVisibility(View.GONE);
+        View zh = ll.getChildAt(0);
+        if (zh instanceof TextView) {
+            ((TextView) zh).setMaxLines(1);
+        }
+    }
+
+    private String mStatusBase = "";
+    private volatile String mPerfNote = "";
+
+    private void setBadge(final String text) {
+        mStatusBase = text;
+        STATUS = text;
+        renderBadge();
+    }
+
+    /** 性能读数：只在数字变了才重绘，避免刷屏 */
+    private void setPerf(String note) {
+        if (note == null || note.equals(mPerfNote)) {
+            return;
+        }
+        mPerfNote = note;
+        renderBadge();
+    }
+
+    private void renderBadge() {
+        final String full = mPerfNote.isEmpty() ? mStatusBase : mStatusBase + " · " + mPerfNote;
+        mHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (mBadge != null) {
+                    mBadge.setText(full);
+                }
+            }
+        });
+    }
+
+    private void fail(String message) {
+        setBadge(message);
+        mRunning = false;
+    }
+
+    private void showOverlay() {
+        if (mOverlay != null) {
+            return;
+        }
+        mWindowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        // 底板不能再是整块实心黑：从底边（最新一句所在处）的半透明，往上渐变到全透明，
+        // 旧句子自然淡出，画面只被压住一小条，不会被一整块黑框糊住。
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{0x590B1220, 0x3D0B1220, 0x1F0B1220, 0x000B1220});
+        bg.setCornerRadius(dp(14));
+        root.setBackground(bg);
+        root.setPadding(dp(12), dp(9), dp(12), dp(7));
+
+        // 滚动区：底边对齐，新的往上顶、旧的滑出上边缘。
+        // 还没出字幕时只有一个字的提示，所以先给一条的高度，别一开始就占一大块。
+        mScroll = new LinearLayout(this);
+        mScroll.setOrientation(LinearLayout.VERTICAL);
+        mScroll.setGravity(Gravity.BOTTOM);
+        mScroll.setClipChildren(true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, viewportEmptyHeight());
+        root.addView(mScroll, slp);
+
+        mHint = new TextView(this);
+        mHint.setText("等待画面出声…");
+        mHint.setTextColor(Color.parseColor("#7C8FB0"));
+        mHint.setTextSize(14);
+        mScroll.addView(mHint);
+
+        mPartial = new TextView(this);
+        mPartial.setText("");
+        mPartial.setTextColor(Color.parseColor("#5A719A"));
+        mPartial.setTextSize(12);
+        mPartial.setMaxLines(1);
+        mPartial.setEllipsize(TextUtils.TruncateAt.START);
+        mPartial.setPadding(0, dp(2), 0, 0);
+        mPartial.setShadowLayer(dp(2), 0, dp(1), 0xCC000000);
+        root.addView(mPartial);
+
+        mBadge = new TextView(this);
+        mBadge.setText("正在启动…");
+        mBadge.setTextColor(Color.parseColor("#4E6284"));
+        mBadge.setTextSize(9);
+        mBadge.setPadding(0, dp(5), 0, 0);
+        mBadge.setShadowLayer(dp(2), 0, dp(1), 0xCC000000);
+        root.addView(mBadge);
+
+        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+
+        final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.BOTTOM;
+        lp.y = baseY();
+        lp.horizontalMargin = mLandscape ? 0.08f : 0.03f;
+
+        root.setOnTouchListener(new View.OnTouchListener() {
+            private int startY;
+            private float downY;
+            private boolean dragging;
+            private Runnable longPress;
+
+            @Override
+            public boolean onTouch(final View v, MotionEvent event) {
+                final WindowManager.LayoutParams p = (WindowManager.LayoutParams) v.getLayoutParams();
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startY = p.y;
+                        downY = event.getRawY();
+                        dragging = false;
+                        // 按住不动 0.5 秒 = 长按关闭；手指一移动就取消，别让拖动被误判成关闭
+                        longPress = new Runnable() {
+                            @Override
+                            public void run() {
+                                stopSelf();
+                            }
+                        };
+                        v.postDelayed(longPress, 500);
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        int dy = (int) (downY - event.getRawY());
+                        if (Math.abs(dy) > dp(8)) {
+                            if (!dragging) {
+                                dragging = true;
+                                if (longPress != null) {
+                                    v.removeCallbacks(longPress);
+                                    longPress = null;
+                                }
+                            }
+                            p.y = Math.max(0, startY + dy);
+                            try {
+                                mWindowManager.updateViewLayout(v, p);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (longPress != null) {
+                            v.removeCallbacks(longPress);
+                            longPress = null;
+                        }
+                        if (dragging) {
+                            // 记住用户拖出来的偏移，转屏时按同样的偏移还原
+                            mUserDy = p.y - baseY();
+                        }
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+
+        try {
+            mWindowManager.addView(root, lp);
+            mOverlay = root;
+        } catch (Exception e) {
+            Log.e(TAG, "悬浮窗创建失败", e);
+            mOverlay = null;
+            return;
+        }
+        watchRotation();
+        // 启动时可能就是横屏（用户横着打开抖音），先对齐一次
+        refreshOrientation(true);
+    }
+
+    // ===== 横竖屏适配 =====
+
+    /** 视口有字幕时的目标高度：正好放下「一条完整 + 上一条一行」 */
+    private int viewportHeight() {
+        return mLandscape ? dp(96) : dp(124);
+    }
+
+    /** 还没有字幕时只要一条的高度，框子别一开始就占一大块屏幕 */
+    private int viewportEmptyHeight() {
+        return mLandscape ? dp(40) : dp(46);
+    }
+
+    /** 字幕条离屏幕底边的高度 */
+    private int baseY() {
+        return mLandscape ? dp(20) + mUserDy : dp(150) + mUserDy;
+    }
+
+    private void watchRotation() {
+        if (mDisplayListener != null) {
+            return;
+        }
+        mDisplayListener = new DisplayManager.DisplayListener() {
+            @Override
+            public void onDisplayAdded(int displayId) {
+            }
+
+            @Override
+            public void onDisplayRemoved(int displayId) {
+            }
+
+            @Override
+            public void onDisplayChanged(int displayId) {
+                refreshOrientation(false);
+            }
+        };
+        try {
+            DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            dm.registerDisplayListener(mDisplayListener, mHandler);
+        } catch (Throwable t) {
+            Log.w(TAG, "监听屏幕旋转失败（不致命）", t);
+        }
+    }
+
+    private void refreshOrientation(boolean force) {
+        if (mOverlay == null) {
+            return;
+        }
+        boolean land = isLandscapeNow();
+        if (!force && land == mLandscape) {
+            return;
+        }
+        mLandscape = land;
+        applySizes();
+        applyLayoutParams();
+    }
+
+    /**
+     * 这里必须看屏幕本身的旋转角度，不能看 getResources().getConfiguration()——
+     * 后台服务没有 Activity，进程的 Configuration 在转屏时不一定跟着更新，会一直返回竖屏。
+     */
+    private boolean isLandscapeNow() {
+        try {
+            int r = mWindowManager.getDefaultDisplay().getRotation();
+            return r == android.view.Surface.ROTATION_90 || r == android.view.Surface.ROTATION_270;
+        } catch (Throwable t) {
+            return getResources().getConfiguration().orientation
+                    == Configuration.ORIENTATION_LANDSCAPE;
+        }
+    }
+
+    private void applySizes() {
+        int zh = mLandscape ? 13 : 16;
+        int en = mLandscape ? 9 : 11;
+        for (TextView v : mZhById.values()) {
+            v.setTextSize(zh);
+        }
+        for (TextView v : mEnById.values()) {
+            v.setTextSize(en);
+        }
+        if (mPartial != null) {
+            mPartial.setTextSize(mLandscape ? 10 : 12);
+        }
+        if (mBadge != null) {
+            mBadge.setTextSize(mLandscape ? 8 : 9);
+        }
+        if (mHint != null) {
+            mHint.setTextSize(mLandscape ? 11 : 14);
+        }
+        setViewportHeight(mHint == null && mScroll != null && mScroll.getChildCount() > 0
+                ? viewportHeight() : viewportEmptyHeight());
+    }
+
+    private void setViewportHeight(int h) {
+        if (mScroll == null) {
+            return;
+        }
+        ViewGroup.LayoutParams lp = mScroll.getLayoutParams();
+        if (lp == null || lp.height == h) {
+            return;
+        }
+        lp.height = h;
+        mScroll.setLayoutParams(lp);
+    }
+
+    private void applyLayoutParams() {
+        if (mOverlay == null) {
+            return;
+        }
+        WindowManager.LayoutParams p;
+        try {
+            p = (WindowManager.LayoutParams) mOverlay.getLayoutParams();
+        } catch (Exception e) {
+            return;
+        }
+        if (p == null) {
+            return;
+        }
+        p.y = baseY();
+        p.horizontalMargin = mLandscape ? 0.08f : 0.03f;
+        try {
+            mWindowManager.updateViewLayout(mOverlay, p);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        mRunning = false;
+        RUNNING = false;
+        if (mDisplayListener != null) {
+            try {
+                DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+                dm.unregisterDisplayListener(mDisplayListener);
+            } catch (Throwable ignored) {
+            }
+            mDisplayListener = null;
+        }
+        if (mMtWorker != null) {
+            mMtWorker.interrupt();
+            mMtWorker = null;
+        }
+        if (mMt != null) {
+            try {
+                mMt.close();
+            } catch (Throwable ignored) {
+            }
+            mMt = null;
+        }
+        try {
+            if (mWorker != null) {
+                mWorker.join(800);
+            }
+        } catch (Exception ignored) {
+        }
+        if (mRecognizer != null) {
+            try {
+                mRecognizer.close();
+            } catch (Exception ignored) {
+            }
+            mRecognizer = null;
+        }
+        if (mVoskModel != null) {
+            try {
+                mVoskModel.close();
+            } catch (Exception ignored) {
+            }
+            mVoskModel = null;
+        }
+        if (mRecord != null) {
+            try {
+                mRecord.stop();
+            } catch (Exception ignored) {
+            }
+            try {
+                mRecord.release();
+            } catch (Exception ignored) {
+            }
+            mRecord = null;
+        }
+        if (mVirtualDisplay != null) {
+            try {
+                mVirtualDisplay.release();
+            } catch (Exception ignored) {
+            }
+            mVirtualDisplay = null;
+        }
+        if (mImageReader != null) {
+            try {
+                mImageReader.close();
+            } catch (Exception ignored) {
+            }
+            mImageReader = null;
+        }
+        if (mProjection != null) {
+            try {
+                mProjection.stop();
+            } catch (Exception ignored) {
+            }
+            mProjection = null;
+        }
+        if (mOverlay != null) {
+            try {
+                mWindowManager.removeView(mOverlay);
+            } catch (Exception ignored) {
+            }
+            mOverlay = null;
+        }
+        super.onDestroy();
+    }
+
+    private int dp(int v) {
+        return Math.round(getResources().getDisplayMetrics().density * v);
+    }
+}

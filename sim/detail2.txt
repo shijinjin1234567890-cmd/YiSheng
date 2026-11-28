@@ -1,0 +1,58 @@
+
+===== 白宫简报 =====
+   [7词 -] Good afternoon everyone thanks for being here.
+   → 大家下午好,谢谢你们能来
+   [5词 HALF] Chen's but first some remarks.
+   → 陈先说几句
+   [14词 -] And eleven o'clock at President Trump will address the nation from the Oval Office.
+   → 特朗普总统11点将在总统办公室向全国讲话
+   [16词 -] Last things over our great country we are going to keep fighting for the American people.
+   → 在我们伟大的国家,最后的事情我们将继续为美国人民而战
+
+===== 悬疑独白 =====
+   [9词 -] The truth is i never wanted any of this.
+   → 事实是我从来不想要这些
+   [5词 -] But when you find something.
+   → 但当你发现什么的时候
+   [5词 -] That nobody else can see.
+   → 没人能看见
+   [4词 -] You have two choices.
+   → 你有两个选择
+   [4词 -] You either walk away.
+   → 你要么走开
+   [6词 HALF] Or you burn it all down.
+   → 或者你把它烧了
+
+===== 编程教程 =====
+   [13词 -] The problem with this approach is that every time you call the function.
+   → 这种方法的问题是,每次调用该函数时都使用该函数。
+   [5词 -] It creates a new array.
+   → 它创造了一个新的阵列。
+   [5词 -] Which means you're allocating memory.
+   → 这意味着你在分配记忆
+   [11词 -] Over and over again so instead we should reuse the buffer.
+   → 一次又一次,所以我们应该重新使用缓冲。
+
+===== 烹饪教程 =====
+   [7词 -] Now add the garlic and the ginger.
+   → 现在加上大蒜和姜汁
+   [6词 -] And stir for about thirty seconds.
+   → 搅拌大约30秒
+   [4词 -] You want it fragrant.
+   → 你想它香香。
+   [9词 -] But not brown then pour in the soy sauce.
+   → 但不要棕色,然后倒在酱油。
+   [4词 -] And let it reduce.
+   → 让它减少。
+
+===== 名人访谈 =====
+   [5词 -] When you were starting out.
+   → 你刚开始的时候
+   [7词 -] Did you ever think you'd get here.
+   → 你有没有想过你会来这里
+   [12词 -] Not in a million years i was sleeping on a friend's couch.
+   → 我睡在朋友的沙发上
+   [4词 -] And auditioning for anything.
+   → 试镜什么的。
+   [5词 -] That would pay the rent.
+   → 这样就能付房租了

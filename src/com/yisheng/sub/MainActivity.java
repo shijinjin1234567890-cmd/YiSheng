@@ -1,0 +1,329 @@
+package com.yisheng.sub;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+public class MainActivity extends Activity {
+
+    private static final int REQ_PROJECTION = 3001;
+    private static final int REQ_OVERLAY = 3002;
+    private static final int REQ_MIC = 3003;
+
+    private MediaProjectionManager mProjectionManager;
+    private TextView mStatus;
+    private Button mStartBtn;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        CrashGuard.install(getApplicationContext());
+        mProjectionManager = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+
+        try {
+            buildUi();
+        } catch (Throwable t) {
+            CrashGuard.save(this, "MainActivity.onCreate", t);
+            showFatal(t);
+        }
+        showLastCrash();
+    }
+
+    /** 界面都搭不起来时，至少把原因铺在屏幕上，而不是白屏闪退 */
+    private void showFatal(Throwable t) {
+        TextView tv = new TextView(this);
+        tv.setText("界面初始化失败：\n\n" + android.util.Log.getStackTraceString(t));
+        tv.setTextColor(Color.parseColor("#FFCF99"));
+        tv.setTextSize(11);
+        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(dp(16), dp(40), dp(16), dp(16));
+        tv.setBackgroundColor(Color.parseColor("#140A02"));
+        setContentView(tv);
+    }
+
+    private void buildUi() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.parseColor("#080D16"));
+
+        // 卡片放进可滚动区域，按钮固定在底部。
+        // 之前整页不可滚动，屏幕一矮按钮就被顶出屏幕外面。
+        ScrollView scroll = new ScrollView(this);
+        scroll.setClipToPadding(false);
+        page.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(22), dp(22), dp(22), dp(10));
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView title = new TextView(this);
+        title.setText("译声");
+        title.setTextColor(Color.parseColor("#EAF1FF"));
+        title.setTextSize(27);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        root.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("屏幕里说什么，字幕就贴在下面。");
+        sub.setTextColor(Color.parseColor("#7C8FB0"));
+        sub.setTextSize(14);
+        sub.setPadding(0, dp(6), 0, dp(8));
+        root.addView(sub);
+
+        // 把版本号摆在首页，装上后一眼就能确认拿到的是不是新包
+        TextView ver = new TextView(this);
+        ver.setText(versionText());
+        ver.setTextColor(Color.parseColor("#4E6284"));
+        ver.setTextSize(11);
+        ver.setPadding(0, 0, 0, dp(18));
+        root.addView(ver);
+
+        root.addView(buildCard("怎么用", "点下面的按钮 → 系统问要不要录制或投放 → 选「立即开始」。\n然后切到抖音、B 站、播放器，随便放个英文视频。\n字幕条会浮在屏幕下方，可以按住上下拖。"));
+        root.addView(buildCard("现在能做什么", "手机本地先认出英文，再翻成中文，两行一起显示：大字是中文，小字是英文。\n全离线，不联网、不上传声音。"));
+        root.addView(buildCard("想关掉它", "长按字幕条，或者回到这里点停止。"));
+        root.addView(buildCard("第一次会慢一点", "首次启动要把翻译模型搬到手机上，这次模型更大，约 30 秒。之后都很快。"));
+
+        // 底部固定区：状态 + 两个按钮，永远在屏幕内
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setPadding(dp(22), dp(4), dp(22), dp(16));
+
+        mStatus = new TextView(this);
+        mStatus.setTextColor(Color.parseColor("#6B7C99"));
+        mStatus.setTextSize(13);
+        mStatus.setPadding(0, dp(6), 0, dp(10));
+        mStatus.setText("当前状态：未开始");
+        bottom.addView(mStatus);
+
+        mStartBtn = new Button(this);
+        mStartBtn.setText("开始看字幕");
+        mStartBtn.setTextSize(17);
+        mStartBtn.setTextColor(Color.parseColor("#08101F"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#6EA8FF"));
+        bg.setCornerRadius(dp(14));
+        mStartBtn.setBackground(bg);
+        mStartBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                begin();
+            }
+        });
+        bottom.addView(mStartBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
+
+        Button stop = new Button(this);
+        stop.setText("停止字幕");
+        stop.setTextColor(Color.parseColor("#7C8FB0"));
+        stop.setBackgroundColor(Color.TRANSPARENT);
+        stop.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent i = new Intent(MainActivity.this, SubtitleService.class);
+                i.setAction(SubtitleService.ACTION_STOP);
+                startService(i);
+                stopService(new Intent(MainActivity.this, SubtitleService.class));
+                mStatus.setText("当前状态：已停止");
+                mStatus.setTextColor(Color.parseColor("#6B7C99"));
+            }
+        });
+        bottom.addView(stop, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+
+        page.addView(bottom);
+        setContentView(page);
+    }
+
+    /** 上次如果崩了，把原因直接摊在屏幕上，省得来回猜 */
+    private void showLastCrash() {
+        String trace;
+        try {
+            trace = CrashGuard.take(this);
+        } catch (Throwable t) {
+            return;
+        }
+        if (TextUtils.isEmpty(trace)) {
+            return;
+        }
+        String shown = trace.length() > 1400 ? trace.substring(0, 1400) + "\n…" : trace;
+
+        TextView tv = new TextView(this);
+        tv.setText("上次崩溃原因：\n" + shown);
+        tv.setTextColor(Color.parseColor("#FFCF99"));
+        tv.setTextSize(11);
+        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tv.setBackgroundColor(Color.parseColor("#2A1C0E"));
+
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("出错了 · 上次崩溃记录")
+                .setView(tv)
+                .setPositiveButton("知道了", null)
+                .create();
+        try {
+            dlg.show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private LinearLayout buildCard(String label, String body) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#111A2B"));
+        bg.setCornerRadius(dp(13));
+        card.setBackground(bg);
+        card.setPadding(dp(16), dp(14), dp(16), dp(15));
+
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextColor(Color.parseColor("#6EA8FF"));
+        l.setTextSize(12);
+        card.addView(l);
+
+        TextView b = new TextView(this);
+        b.setText(body);
+        b.setTextColor(Color.parseColor("#B9C8DF"));
+        b.setTextSize(13.5f);
+        b.setPadding(0, dp(7), 0, 0);
+        b.setLineSpacing(dp(4), 1f);
+        card.addView(b);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private void begin() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        proceed();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_MIC) {
+            proceed();
+        }
+    }
+
+    private void proceed() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "请先允许「显示在其他应用上层」", Toast.LENGTH_LONG).show();
+            try {
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())), REQ_OVERLAY);
+            } catch (Exception e) {
+                Toast.makeText(this, "请在系统设置里手动开启悬浮窗权限", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        if (mProjectionManager == null) {
+            Toast.makeText(this, "当前系统不支持录屏授权", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            startActivityForResult(mProjectionManager.createScreenCaptureIntent(), REQ_PROJECTION);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法发起录屏授权：" + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_OVERLAY) {
+            if (Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "权限已开，再点一次开始", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (requestCode != REQ_PROJECTION) {
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null) {
+            mStatus.setText("当前状态：你取消了录屏授权");
+            mStatus.setTextColor(Color.parseColor("#FFB86B"));
+            return;
+        }
+        Intent svc = new Intent(this, SubtitleService.class);
+        svc.setAction(SubtitleService.ACTION_START);
+        svc.putExtra(SubtitleService.EXTRA_CODE, resultCode);
+        svc.putExtra(SubtitleService.EXTRA_DATA, data);
+        try {
+            startForegroundService(svc);
+            mStatus.setText("当前状态：已启动，切到抖音试一下");
+            mStatus.setTextColor(Color.parseColor("#5FE3A1"));
+        } catch (Throwable t) {
+            CrashGuard.save(this, "startForegroundService", t);
+            mStatus.setText("启动字幕服务失败：" + t.getClass().getSimpleName());
+            mStatus.setTextColor(Color.parseColor("#FFB86B"));
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        try {
+            String s = SubtitleService.STATUS;
+            if (!TextUtils.isEmpty(s) && SubtitleService.RUNNING) {
+                mStatus.setText("当前状态：" + s);
+                mStatus.setTextColor(Color.parseColor("#5FE3A1"));
+            }
+        } catch (Throwable t) {
+            // 服务类加载失败也不能让主界面跟着崩
+            mStatus.setText("当前状态：字幕服务加载异常");
+            mStatus.setTextColor(Color.parseColor("#FFB86B"));
+        }
+    }
+
+    private static final String BUILD_STAMP = "11-21 14:20";
+
+    private String versionText() {
+        String name = "?";
+        long code = 0;
+        try {
+            android.content.pm.PackageInfo pi =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            name = pi.versionName;
+            code = (long) pi.getLongVersionCode();
+        } catch (Exception ignored) {
+        }
+        return "版本 " + name + "（构建 " + code + " · " + BUILD_STAMP + "）";
+    }
+
+    private int dp(int v) {
+        return Math.round(getResources().getDisplayMetrics().density * v);
+    }
+
+    private float dp(float v) {
+        return getResources().getDisplayMetrics().density * v;
+    }
+}

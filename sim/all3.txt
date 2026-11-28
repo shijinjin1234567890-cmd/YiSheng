@@ -1,0 +1,408 @@
+
+===== 白宫简报 (新闻) 6→4 =====
+   ok  Good afternoon everyone thanks for being here.
+     大家下午好,谢谢你们能来
+  HALF Chen's but first some remarks.
+     陈先说几句
+   ok  And eleven o'clock at President Trump will address the nation from the Oval Office.
+     特朗普总统11点将在总统办公室向全国讲话
+   ok  Last things over our great country we are going to keep fighting for the American people.
+     在我们伟大的国家,最后的事情我们将继续为美国人民而战
+
+===== 记者追问 (新闻) 6→5 =====
+   ok  Mr president can you tell us.
+     总统先生你能告诉我们吗
+   ok  Whether the deal will be signed.
+     是否签署协议
+  HALF Before the end of this week.
+     本周结束前
+   ok  I'm not going to comment on that we will have an announcement.
+     我不打算评论我们将有一个公告
+  HALF Very soon thank you.
+     很快谢谢你
+
+===== 灾情报道 (新闻) 6→5 =====
+   ok  A powerful storm moved through the region.
+     一场强大的暴风雨席卷该区域。
+   ok  Overnight leaving thousands without power.
+     上千人一夜之间没电
+   ok  Officials say at least seven people.
+     官员说至少有七个人
+   ok  Have been injured and the governor.
+     受伤了和州长
+   ok  Has declared a state of emergency.
+     已宣布紧急状态。
+
+===== 财经播报 (新闻) 6→4 =====
+  ENLEFT The dow jones industrial average fell one point two percent today.
+     Dowjones工业平均今天下降了一个百分点2%。
+   ok  That's the biggest drop.
+     这是最大的下降。
+   ok  Since march as investors reacted.
+     自投资者反应后,
+   ok  To the latest inflation data which came in at three point five percent.
+     最新通货膨胀数据以百分之三点五
+
+===== 体育采访 (新闻) 6→5 =====
+   ok  That was an unbelievable finish.
+     真是难以置信的结局
+   ok  I mean he hit that shot.
+     我是说他中了那枪
+   ok  From way beyond the arc and the crowd just went crazy.
+     从离弧线远的地方人群就发疯了
+   ok  We've been working on that.
+     我们一直在努力
+  HALF All season long.
+     整个季节都很长
+
+===== 国际新闻 (新闻) 6→4 =====
+   ok  The summit in geneva ended.
+     高峰会议结束
+   ok  Without a joint statement both sides described the talks as frank and constructive.
+     双方在没有联合声明的情况下,认为会谈是坦率和建设性的。
+   ok  And agreed to meet again.
+     同意再见面
+   ok  In Paris next spring.
+     明年春天在巴黎
+
+===== 吵架台词 (影视) 6→4 =====
+   ok  You don't get to walk away from this.
+     你不能离开这个
+   ok  Not after everything i gave you ten years of my life.
+     毕竟我给你十年的时间
+   ok  And you threw it away.
+     你却把它扔了
+  HALF For what huh for a job.
+     找份工作有什么好处
+
+===== 悬疑独白 (影视) 6→6 =====
+   ok  The truth is i never wanted any of this.
+     事实是我从来不想要这些
+   ok  But when you find something.
+     但当你发现什么的时候
+   ok  That nobody else can see.
+     没人能看见
+   ok  You have two choices.
+     你有两个选择
+   ok  You either walk away.
+     你要么走开
+  HALF Or you burn it all down.
+     或者你把它烧了
+
+===== 喜剧快嘴 (影视) 6→4 =====
+   ok  So i walk into the office this morning.
+     所以我今早走进办公室
+   ok  And my boss is standing there.
+     我老板还站在那里
+   ok  Holding my coffee mug and he goes hey guess what.
+     拿着我的咖啡杯,他就走了
+   ok  You're fired and i'm like what.
+     你被解雇了,我就像什么。
+
+===== 情话 (影视) 6→6 =====
+   ok  I've been thinking about you.
+     我一直在想着你
+   ok  Every single day since we met.
+     我们相遇后的每一天
+   ok  And i know it sounds crazy.
+     我知道这听起来很疯狂
+   ok  Because we barely know each other.
+     因为我们几乎不认识对方
+   ok  But i can't stop.
+     但我停不下来
+   ok  I just can't.
+     我只是无法。
+
+===== 法庭陈述 (影视) 6→5 =====
+   ok  Ladies and gentlemen of the jury the evidence before you is clear.
+     陪审团的女士们先生们你们面前的证据很清楚
+   ok  My client was not there that night.
+     那晚我的当事人不在
+   ok  Three witnesses have testified.
+     三名证人作证。
+   ok  That they saw him.
+     他们看到了他
+   ok  Two hundred miles away.
+     两百英里外
+
+===== 战争片命令 (影视) 6→5 =====
+   ok  Listen up we move at zero four hundred.
+     听好了,我们在零四百移动
+   ok  I want first squad on the left flank.
+     左侧第一个小队
+   ok  Second squad takes the ridge.
+     第二小队攻下山脊
+   ok  No radio contact until we are in position.
+     等我们到了就位后,没有无线电联系
+   ok  And nobody fires until i give the order.
+     除非我下令否则谁也不准开火
+
+===== 英语教学 (教学) 6→3 =====
+   ok  So today we're going to talk about how to improve your english listening skills.
+     今天我们要谈谈如何提高你的英语听力技能
+   ok  Step by step and the first thing you need to do is stop translating in your head.
+     一步一步,你首先要做的就是停止在你的脑海里翻译。
+   ok  Just listen to the whole sentence.
+     听听整个句子
+
+===== 编程教程 (教学) 6→4 =====
+   ok  The problem with this approach is that every time you call the function.
+     这种方法的问题是,每次调用该函数时都使用该函数。
+   ok  It creates a new array.
+     它创造了一个新的阵列。
+   ok  Which means you're allocating memory.
+     这意味着你在分配记忆
+   ok  Over and over again so instead we should reuse the buffer.
+     一次又一次,所以我们应该重新使用缓冲。
+
+===== 健身教练 (教学) 6→5 =====
+   ok  Alright let's go over the squat.
+     好吧,让我们过蹲。
+   ok  First your feet should be about shoulder width apart.
+     首先你的脚应该是肩膀宽度的
+   ok  And keep your chest up.
+     胸口抬起来
+   ok  Don't let your knees.
+     不要让膝盖。
+  HALF Cave inward on the way up.
+     上山时洞穴向内
+
+===== 烹饪教程 (教学) 6→5 =====
+   ok  Now add the garlic and the ginger.
+     现在加上大蒜和姜汁
+   ok  And stir for about thirty seconds.
+     搅拌大约30秒
+   ok  You want it fragrant.
+     你想它香香。
+   ok  But not brown then pour in the soy sauce.
+     但不要棕色,然后倒在酱油。
+   ok  And let it reduce.
+     让它减少。
+
+===== 理财科普 (教学) 6→4 =====
+   ok  The first thing you need to understand.
+     首先你必须明白
+   ok  Is how compound interest works.
+     复利是如何运作的。
+   ok  If you invest a thousand dollars.
+     如果你投资1000美元
+   ok  At seven percent a year after thirty years you'll have almost eight thousand.
+     三十年后一年百分之七你会有近八千
+
+===== 街头采访 (Vlog) 6→4 =====
+   ok  Excuse me can i ask you a question.
+     对不起,我可以问你一个问题。
+   ok  Sure go ahead what do you think about people working from home.
+     你对在家工作的人怎么看?
+   ok  Honestly i think it's great.
+     说实话我觉得很棒
+   ok  I get so much more done.
+     我还有很多事要做
+
+===== 旅行Vlog (Vlog) 6→5 =====
+   ok  We just got to kyoto.
+     我们刚到京都
+   ok  And the temples here are incredible.
+     这里的庙宇令人难以置信
+   ok  We woke up at five in the morning.
+     我们早上五点醒来
+   ok  To beat the crowds and honestly it was worth it.
+     为了击败人群说实话,这是值得的。
+  HALF Look at this.
+     看看这个
+
+===== 名人访谈 (Vlog) 6→5 =====
+   ok  When you were starting out.
+     你刚开始的时候
+   ok  Did you ever think you'd get here.
+     你有没有想过你会来这里
+   ok  Not in a million years i was sleeping on a friend's couch.
+     我睡在朋友的沙发上
+   ok  And auditioning for anything.
+     试镜什么的。
+   ok  That would pay the rent.
+     这样就能付房租了
+
+===== 数码开箱 (Vlog) 6→4 =====
+   ok  Alright so this is the new model.
+     好吧,这就是新的模型。
+   ok  And the first thing you notice.
+     第一件事你注意到。
+   ok  Is how light it is it's like two hundred grams lighter.
+     光线是多少它像200克轻。
+   ok  Than the previous generation which is kind of insane.
+     比上一代更疯狂
+
+===== 播客闲聊 (Vlog) 6→5 =====
+   ok  I think the interesting thing here.
+     我觉得有趣的是
+   ok  Is that nobody saw it coming.
+     没人料到会这样
+   ok  Everyone was looking at the hardware.
+     每个人都在看硬件
+   ok  And meanwhile the software quietly became the whole product.
+     同时软件悄悄地成了整个产品。
+   ok  And that's the lesson.
+     这就是教训
+
+===== TED演讲 (演讲) 6→4 =====
+   ok  So i want to start with a question.
+     我想先问个问题
+   ok  Why do we keep making the same mistakes.
+     为什么我们总是犯同样的错误
+   ok  Again and again and the answer i found.
+     一遍又一遍的答案
+   ok  After fifteen years of research is surprisingly simple.
+     经过15年的研究后,
+
+===== 毕业致辞 (演讲) 6→4 =====
+   ok  To the class of twenty twenty six you're graduating into a world.
+     升到二十六级你将进入世界
+   ok  That looks nothing like.
+     这看起来不像。
+   ok  The one you imagined.
+     你想象的那个
+   ok  Four years ago and that's actually a gift.
+     四年前,这其实是个礼物
+
+===== 产品发布会 (演讲) 6→4 =====
+   ok  We redesigned the entire camera system.
+     我们重新设计了整个摄影系统
+  HALF With a larger sensor.
+     用更大的传感器
+   ok  And a new image processor the result is two stops.
+     新的图像处理器结果是两站
+   ok  Better in low light and it's the best camera we've ever shipped.
+     在低光下更好而且这是我们发来的最好的摄像头
+
+===== 快语速无连词 (难例) 5→4 =====
+   ok  She kept walking down the empty street.
+     她一直走在空街上
+   ok  Wondering whether anyone would ever come looking.
+     不知道是否有人会来找
+   ok  For her in this strange little town where everybody knew everybody.
+     对于她来说在这个陌生的小城镇每个人都认识每一个人
+   ok  And nobody said a word.
+     没人说一个字
+
+===== 定语从句嵌套 (难例) 5→5 =====
+   ok  The man that i met yesterday at the conference.
+     我昨天在会议上遇到的人
+   ok  Told me that he would come back tomorrow.
+     告诉我他明天会回来
+   ok  If the weather is good enough.
+     如果天气够好
+   ok  For the flight to land.
+     飞行降落。
+   ok  And that we should wait for his call.
+     我们应该等他的电话
+
+===== 数字价格密集 (难例) 5→4 =====
+   ok  The package costs four hundred and ninety nine dollars.
+     一揽子计划耗资499美元
+   ok  And it ships on november twenty first.
+     它曾在21世纪前航行,
+   ok  You can return it within thirty days.
+     你可以在三十天内归还
+   ok  For a full refund minus the shipping fee of fifteen dollars.
+     全额退款减去15美元的运费。
+
+===== 短感叹连发 (难例) 6→3 =====
+   ok  Wow no way look at that.
+     哇,没有办法看这个。
+   ok  Unbelievable did you see it.
+     难以置信你看到了吗
+   ok  I told you.
+     我说过了
+
+===== 口吃重复 (难例) 4→3 =====
+  RATIO I i i mean it was it was my my my fault.
+     我是说是我的错
+  REPEAT I didn't didn't know.
+     我不知道。我不知道。我不知道。
+  HALF What else could i do.
+     我还能做什么?
+
+===== 歌词 (音乐) 5→4 =====
+   ok  We were young and we were free.
+     我们年轻,自由
+   ok  Dancing in the pouring rain.
+     在大雨中跳舞
+   ok  Oh oh oh and i still hear your voice.
+     哦我还在听你的声音
+   ok  Every time it rains.
+     每次下雨的时候
+
+===== 纯拟声 (音乐) 4→1 =====
+  HALF,RATIO Oh yeah oh yeah na na na mmm hmm la la la la.
+     哦耶,耶耶,纳姆嗯啦
+
+===== 人名 (专名) 5→5 =====
+  ENLEFT I met tiffany at the coffee shop.
+     我在咖啡店见过Tiffany
+  ENLEFT And she said her brother michael.
+     她说她哥哥Michael
+   ok  Just moved to seattle.
+     刚搬到海壶
+   ok  To work for amazon.
+     为亚马孙工作
+   ok  Which is kind of a big deal.
+     这是件大事
+
+===== 公司产品 (专名) 5→5 =====
+  ENLEFT Apple announced the new iPhone.
+     苹果宣布了新的iPhone。
+   ok  And Google responded with the pixel.
+     谷歌用像素回应。
+   ok  Microsoft is still pushing windows.
+     微软仍在推动窗口。
+   ok  And meta is betting everything.
+     元是赌注一切。
+  HALF On the metaverse.
+     在逆向。
+
+===== 城市国家 (专名) 5→4 =====
+   ok  We flew from London to Tokyo.
+     我们从伦敦飞到东京
+   ok  With a stop in dubai.
+     在杜拜停车
+   ok  And then took a train.
+     然后坐火车
+   ok  Down to kyoto it took about twenty hours.
+     大约花了20小时
+
+===== 角色名 (专名) 5→4 =====
+   ok  Harry looked at hermione.
+     哈利看着赫敏
+   ok  And said you know what.
+     还说你知道
+   ok  We should go back to hogwarts.
+     我们应该回豪华舞厅去
+   ok  Because voldemort is coming back.
+     因为伏地魔会回来
+
+===== 电视广告 (广告) 5→3 =====
+   ok  This holiday season give the gift of time.
+     这个节日季节是时间的礼物
+   ok  With the new smart watch.
+     用新的聪明手表
+   ok  Now just one ninety nine while supplies last.
+     现在只有199个,而供应最后。
+
+===== 纪录片旁白 (纪录片) 6→4 =====
+   ok  For thousands of years these rivers have shaped.
+     数千年来这些河流一直形成
+   ok  The lives of everyone.
+     每个人的生活。
+   ok  Who lived along them.
+     和他们一起生活
+   ok  And then in nineteen sixty two everything changed.
+     1962年,一切都改变了
+
+===== 游戏解说 (解说) 5→3 =====
+   ok  Oh he's going in he's going in alone.
+     哦他进去了他一个人进去了
+   ok  That's a terrible idea and he just got punished.
+     这主意太糟了,他刚受罚
+   ok  Yeah that's what happens.
+     就是这样

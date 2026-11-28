@@ -1,0 +1,93 @@
+白宫简报       新闻     片段6→句4 积压2
+    ! HALF                   Good afternoon everyone thanks for being here chen's.
+      -> 大家下午好,谢谢你们能来
+    ! HALF                   But first some remarks.
+      -> 但首先有些意见。
+记者追问       新闻     片段6→句3 积压1
+灾情报道       新闻     片段6→句2 积压2
+财经播报       新闻     片段6→句2 积压4
+体育采访       新闻     片段6→句4 积压2
+    ! HALF                   He hit that shot from way beyond the arc.
+      -> 他从电弧外的远处打中那枪
+国际新闻       新闻     片段6→句2 积压2
+吵架台词       影视     片段6→句3 积压1
+    ! HALF                   And you threw it away for what huh for a job.
+      -> 而你却为了工作丢弃它
+悬疑独白       影视     片段6→句3 积压3
+    ! REPEAT                 The truth is i never wanted any of this but when you find something that nobody else.
+      -> 事实是,我从来不想要任何这一切... ...但是当你找到一些别人都找不到的东西时
+    ! HALF                   You either walk away or you burn it all down.
+      -> 你要么走开要么把它烧掉
+喜剧快嘴       影视     片段6→句4 积压1
+    ! HALF                   And i'm like what.
+      -> 而我喜欢什么。
+情话         影视     片段6→句4 积压1
+    ! HALF                   But i can't stop i just can't.
+      -> 但我不能停止我只是不能。
+法庭陈述       影视     片段6→句2 积压3
+战争片命令      影视     片段6→句5 积压2
+英语教学       教学     片段6→句3 积压2
+编程教程       教学     片段6→句4 积压2
+    ! HALF                   Should reuse the buffer.
+      -> 应该重新使用缓冲。
+健身教练       教学     片段6→句3 积压3
+    ! HALF                   And keep your chest up don't let your knees cave inward on the way up.
+      -> 胸胸抬高不要让你的膝盖在上方的路上向内弯
+烹饪教程       教学     片段6→句5 积压2
+    ! HALF                   Now add the garlic.
+      -> 现在加上大蒜
+    ! HALF                   It fragrant but not brown.
+      -> 香但不棕
+    ! HALF                   Then pour in the soy sauce.
+      -> 然后倒酱油
+理财科普       教学     片段6→句2 积压3
+街头采访       Vlog   片段6→句4 积压2
+    ! HALF                   So much more done.
+      -> 做得还很多。
+旅行Vlog     Vlog   片段6→句4 积压1
+    ! HALF                   And honestly it was worth it look at this.
+      -> 说实话,值得看看这个
+名人访谈       Vlog   片段6→句3 积压2
+    ! RATIO                  Here not in a million years i was sleeping on a friend's couch.
+      -> 我睡在朋友的沙发上
+数码开箱       Vlog   片段6→句3 积压1
+    ! RATIO                  It is it's like two hundred grams lighter than the previous generation which is kind of insane.
+      -> 它比上一代轻200克有点疯狂
+播客闲聊       Vlog   片段6→句4 积压1
+    ! HALF                   And meanwhile the software quietly became the whole product.
+      -> 同时软件悄悄地成了整个产品。
+TED演讲      演讲     片段6→句3 积压2
+毕业致辞       演讲     片段6→句3 积压2
+产品发布会      演讲     片段6→句3 积压2
+快语速无连词     难例     片段5→句4 积压2
+定语从句嵌套     难例     片段5→句3 积压1
+数字价格密集     难例     片段5→句4 积压2
+    ! HALF                   And ninety nine dollars.
+      -> 九十九块
+短感叹连发      难例     片段6→句2 积压1
+    ! RATIO                  Wow no way look at that unbelievable.
+      -> 难以置信
+口吃重复       难例     片段4→句2 积压1
+    ! RATIO                  I i i mean it was it was my my my fault.
+      -> 我是说是我的错
+    ! HALF                   I didn't didn't know what else could i do.
+      -> 我不知道还能做什么
+歌词         音乐     片段5→句3 积压1
+纯拟声        音乐     片段4→句1 积压2
+    ! HALF,RATIO             Oh yeah oh yeah na na na mmm hmm la la la la.
+      -> 哦耶,耶耶,纳姆嗯啦
+人名         专名     片段5→句3 积压2
+    ! HALF,ENLEFT            I met tiffany at the coffee shop.
+      -> 我在咖啡店见过Tiffany
+    ! ENLEFT                 And she said her brother michael.
+      -> 她说她哥哥Michael
+公司产品       专名     片段5→句3 积压1
+    ! ENLEFT                 Apple announced the new iPhone.
+      -> 苹果宣布了新的iPhone。
+城市国家       专名     片段5→句3 积压1
+角色名        专名     片段5→句4 积压1
+电视广告       广告     片段5→句2 积压2
+    ! HALF                   Now just one ninety nine while supplies last.
+      -> 现在只有199个,而供应最后。
+纪录片旁白      纪录片    片段6→句2 积压2
+游戏解说       解说     片段5→句2 积压2

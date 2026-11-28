@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>译声 · 下载</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; min-height: 100vh; padding: 32px 20px 40px;
+    background: radial-gradient(120% 80% at 50% 0%, #16233c 0%, #0b1220 55%, #070c15 100%);
+    color: #eaf1ff; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .icon {
+    width: 84px; height: 84px; border-radius: 22px;
+    background: linear-gradient(160deg, #3358c8, #6ea8ff);
+    display: flex; flex-direction: column; justify-content: center;
+    gap: 9px; align-items: center; margin: 14px 0 20px;
+    box-shadow: 0 14px 34px rgba(80, 128, 220, .38);
+  }
+  .icon i { display: block; height: 11px; border-radius: 3px; background: #f2f7ff; }
+  .icon i:first-child { width: 46px; }
+  .icon i:last-child { width: 30px; align-self: flex-start; margin-left: 19px; }
+  h1 { font-size: 24px; margin: 0 0 8px; letter-spacing: .5px; }
+  .sub { color: #8fa3c8; font-size: 14px; margin: 0 0 26px; text-align: center; line-height: 1.6; }
+  .dl {
+    display: block; width: 100%; max-width: 340px; text-align: center;
+    padding: 17px 0; border-radius: 16px; text-decoration: none;
+    background: linear-gradient(135deg, #6ea8ff, #4f86ff); color: #06101f;
+    font-size: 17px; font-weight: 700; letter-spacing: .4px;
+    box-shadow: 0 12px 28px rgba(79, 134, 255, .35);
+  }
+  .meta { color: #5c6e8f; font-size: 12px; margin: 13px 0 26px; text-align: center; }
+  .card {
+    width: 100%; max-width: 340px; background: #131c2e; border-radius: 14px;
+    padding: 18px 18px 6px; border: 1px solid #22304a; margin-bottom: 14px;
+  }
+  .card h2 { font-size: 13px; color: #6ea8ff; margin: 0 0 12px; font-weight: 600; }
+  .step { display: flex; gap: 11px; margin-bottom: 14px; }
+  .num {
+    flex: 0 0 20px; height: 20px; border-radius: 50%; background: #22304a;
+    color: #8fb4ff; font-size: 11px; display: flex; align-items: center;
+    justify-content: center; font-weight: 700; margin-top: 2px;
+  }
+  .step p { margin: 0; font-size: 13.5px; line-height: 1.65; color: #c4d2e8; }
+  .step b { color: #ffd479; font-weight: 600; }
+  .note {
+    width: 100%; max-width: 340px; padding: 14px 16px;
+    border-radius: 12px; background: rgba(255, 184, 107, .08);
+    border: 1px solid rgba(255, 184, 107, .25);
+    color: #ffcf99; font-size: 12.5px; line-height: 1.7;
+  }
+  .old { margin-top: 22px; color: #4e6284; font-size: 12px; }
+  .old a { color: #6b86ad; }
+</style>
+</head>
+<body>
+  <div class="icon"><i></i><i></i></div>
+  <h1>译声</h1>
+  <p class="sub">屏幕里说什么，<br>字幕就贴在下面。</p>
+
+  <a class="dl" id="dlBtn" href="yisheng-1.7.apk" download>下载 1.7 版（314 MB）</a>
+  <div class="meta">安卓 10 以上 · 全离线 · 中英文双语字幕</div>
+
+  <div class="card">
+    <h2>怎么用</h2>
+    <div class="step"><span class="num">1</span><p>下载完点开装好，打开会先让你允许「显示在其他应用上层」。</p></div>
+    <div class="step"><span class="num">2</span><p>点「开始看字幕」，系统问要不要<b>录制或投放</b> → 选<b>立即开始</b>。</p></div>
+    <div class="step"><span class="num">3</span><p>切到抖音 / B 站 / 播放器，放个英文视频。<b>第一次</b>要等 10~20 秒准备模型，之后都很快。</p></div>
+    <div class="step"><span class="num">4</span><p>字幕条浮在屏幕下方，<b>整句从下往上滚</b>，底板往上渐隐、只压住最新一句。中文先占位「···」，翻好马上填上。按住可以上下拖，<b>长按字幕条</b>就关掉。横屏看视频会自动缩字号贴到画面底部。</p></div>
+  </div>
+
+  <div class="note">
+    <b>1.7 版：翻译提速，中文跟得上节奏。</b><br>
+    ① <b>翻译快了约一半</b>：解码从 4 路束搜索降到 2 路，单句翻译提速 43%，中文不再拖到下下句才出来。<br>
+    ② <b>卡住的占位不再挂</b>：句子翻译排队被挤掉时，立刻清掉「···」占位，不再像卡死。<br>
+    ③ 上一版的三处（句子不截断、背景更透字更清、拖动不误关）都还在。
+  </div>
+
+  <div class="old">
+    文件名带版本号，是为了让手机认得出这是新包。<br>
+    装完打开应用，标题下面会写「版本 1.7」，没写就是没装上。<br>
+    本次安装包 SHA256 前 8 位：<code>8285490c</code><br>
+    想退回上一版：<a href="yisheng-1.6.apk" download>yisheng-1.6.apk</a>
+  </div>
+
+  <script>
+    // 静态资源直链必须带 sharecode，否则 403
+    (function () {
+      var code = new URLSearchParams(location.search).get('sharecode');
+      if (!code) return;
+      document.querySelectorAll('a[href$=".apk"]').forEach(function (a) {
+        a.href = a.getAttribute('href') + '?sharecode=' + encodeURIComponent(code);
+      });
+    })();
+  </script>
+</body>
+</html>

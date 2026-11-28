@@ -1,0 +1,38 @@
+
+===== 白宫简报 (新闻) 片段6→句4 =====
+  [HALF] Chen's but first some remarks.
+      → 陈先说几句
+
+===== 财经播报 (新闻) 片段6→句4 =====
+  [ENLEFT] The dow jones industrial average fell one point two percent today.
+      → Dowjones工业平均今天下降了一个百分点2%。
+
+===== 健身教练 (教学) 片段6→句5 =====
+  [HALF] Cave inward on the way up.
+      → 上山时洞穴向内
+
+===== 产品发布会 (演讲) 片段6→句4 =====
+  [HALF] With a larger sensor.
+      → 用更大的传感器
+
+===== 口吃重复 (难例) 片段4→句3 =====
+  [RATIO] I i i mean it was it was my my my fault.
+      → 我是说是我的错
+  [REPEAT] I didn't didn't know.
+      → 我不知道。我不知道。我不知道。
+  [HALF] What else could i do.
+      → 我还能做什么?
+
+===== 纯拟声 (音乐) 片段4→句1 =====
+  [HALF,RATIO] Oh yeah oh yeah na na na mmm hmm la la la la.
+      → 哦耶,耶耶,纳姆嗯啦
+
+===== 人名 (专名) 片段5→句5 =====
+  [ENLEFT] I met tiffany at the coffee shop.
+      → 我在咖啡店见过Tiffany
+  [ENLEFT] And she said her brother michael.
+      → 她说她哥哥Michael
+
+===== 公司产品 (专名) 片段5→句4 =====
+  [ENLEFT] Apple announced the new iPhone.
+      → 苹果宣布了新的iPhone。

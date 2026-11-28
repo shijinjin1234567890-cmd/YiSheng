@@ -1,0 +1,27 @@
+# ===== 构建产物（本地生成，绝不提交）=====
+build/
+build-sub/
+build-mt/
+sim/out/
+*.class
+*.apk
+*.apk.idsig
+
+# ===== 大体积二进制：SDK / AAR / 模型 =====
+# 可用 fetch_mt.py 或官方渠道重新下载，不进 git
+sdk/
+deps/*.aar
+deps/*.jar
+deps/mt/
+deps/vosk-en.zip
+assets/model-en/
+assets/mt/
+
+# ===== 密钥（泄露即废，绝不提交）=====
+keystore.jks
+
+# ===== SDK 命令行工具压缩包（可从官方重新下载）=====
+tools/cmdtools.zip
+
+# ===== 运行日志 =====
+*.log

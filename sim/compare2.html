@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#0d1526; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; color:#e8eefb; padding:44px 48px; }
+  h1 { font-size:30px; font-weight:700; margin-bottom:6px; }
+  .sub { color:#7f92b4; font-size:15px; margin-bottom:30px; }
+  .statgrid { display:flex; gap:16px; margin-bottom:34px; }
+  .stat { flex:1; background:#151f35; border:1px solid #22314e; border-radius:14px; padding:18px 20px; }
+  .stat .n { font-size:34px; font-weight:800; color:#5ad1a0; }
+  .stat .n.bad { color:#ff7b7b; }
+  .stat .t { color:#8fa2c4; font-size:13px; margin-top:4px; }
+  .cols { display:flex; gap:22px; }
+  .panel { flex:1; background:#131c30; border:1px solid #22314e; border-radius:16px; overflow:hidden; }
+  .panel h2 { font-size:15px; padding:14px 18px; border-bottom:1px solid #22314e; color:#c4d2ea; }
+  .panel.old h2 { color:#ff9c9c; }
+  .panel.new h2 { color:#5ad1a0; }
+  .line { padding:11px 18px; border-bottom:1px solid #1b2740; }
+  .line:last-child { border-bottom:none; }
+  .zh { font-size:17px; line-height:1.35; }
+  .en { color:#7286a8; font-size:12px; margin-top:3px; }
+  .bad .zh { color:#ffb3b3; }
+  .good .zh { color:#c9f0dd; }
+  .tag { display:inline-block; font-size:11px; padding:2px 7px; border-radius:5px; margin-right:7px; }
+  .tag.half { background:#5c2430; color:#ff9c9c; }
+  .tag.rep { background:#4d3a16; color:#ffd27a; }
+  .tag.ok { background:#1d3a2c; color:#5ad1a0; }
+  .case { margin-bottom:26px; }
+  .case h3 { font-size:14px; color:#9fb2d3; margin-bottom:10px; font-weight:600; }
+</style>
+</head>
+<body>
+  <h1>译声 · PC 端真机模拟（第 5 轮）</h1>
+  <div class="sub">真实断句器 + 真实 ONNX 翻译模型，39 个场景、220 个识别片段 · 版本 1.4</div>
+
+  <div class="statgrid">
+    <div class="stat"><div class="n bad">66 → 3</div><div class="t">半句话被送翻（旧版 vs 现在）</div></div>
+    <div class="stat"><div class="n bad">1 → 0</div><div class="t">译文复读（"我不知道。我不知道。"）</div></div>
+    <div class="stat"><div class="n bad">2 → 0</div><div class="t">长度失真（漏译 / 加戏）</div></div>
+    <div class="stat"><div class="n">0</div><div class="t">碎片 &lt;3 词、压太久</div></div>
+  </div>
+
+  <div class="cols">
+    <div class="panel old">
+      <h2>旧版 · 识别片段直接翻译</h2>
+      <div class="line bad"><div class="zh">我是说真的</div><div class="en">i i i mean it was</div></div>
+      <div class="line bad"><div class="zh">是我的错</div><div class="en">it was my my my fault</div></div>
+      <div class="line bad"><span class="tag rep">复读</span><span class="zh">我不知道。我不知道。我不知道。</span><div class="en">i didn't didn't know</div></div>
+      <div class="line bad"><div class="zh">道琼斯工业平均数</div><div class="en">the dow jones industrial average（首字母没还原）</div></div>
+      <div class="line bad"><div class="zh">今天有百分之一二的利润</div><div class="en">fell one point two percent today</div></div>
+      <div class="line bad"><div class="zh">陈先说几句</div><div class="en">chen's but first some remarks</div></div>
+    </div>
+    <div class="panel new">
+      <h2>1.4 版 · 断句 + 合并 + 清洗</h2>
+      <div class="line good"><span class="tag ok">折叠</span><span class="zh">我是说是我的错</span><div class="en">I mean it was my fault.（"i i i / it was it was / my my my" 已压成一次）</div></div>
+      <div class="line good"><span class="tag ok">折叠</span><span class="zh">我不知道，我还不知道</span><div class="en">I didn't know.（不再复读三遍）</div></div>
+      <div class="line good"><span class="tag ok">专名</span><span class="zh">道琼斯工业平均指数今天下降了一个百分点2%</span><div class="en">The Dow Jones Industrial Average fell one point two percent today.</div></div>
+      <div class="line good"><span class="tag ok">合并</span><span class="zh">特朗普总统11点将在总统办公室向全国讲话</span><div class="en">…President Trump will address the nation from the Oval Office.</div></div>
+      <div class="line"><div class="zh" style="color:#9fb2d3">陈先说几句（仍错：Vosk 把开头的词听成 "chen's"，识别层就错了）</div><div class="en">—— 需换 medium 识别模型才能解决</div></div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,118 @@
+
+===== 白宫简报 片段6 =====
+旧版直译：
+   Good afternoon everyone thanks for being here.
+   → 大家下午好,谢谢你们能来
+   Chen's but first some remarks.
+   → 陈先说几句
+   And eleven o'clock at President Trump.
+   → 还有特朗普总统11点
+   Will address the nation from the Oval Office.
+   → 将在总统办公室向全国发表讲话
+   Last things over our great country.
+   → 我们伟大国家的最后大事
+   We are going to keep fighting for the American people.
+   → 我们要继续为美国人民而战
+现在：
+   [8词 187ms HALF] Good afternoon everyone thanks for being here chen's.
+   → 大家下午好,谢谢你们能来
+   [4词 91ms HALF] But first some remarks.
+   → 但首先有些意见。
+   [14词 432ms -] And eleven o'clock at President Trump will address the nation from the Oval Office.
+   → 特朗普总统11点将在总统办公室向全国讲话
+   [16词 447ms -] Last things over our great country we are going to keep fighting for the American people.
+   → 在我们伟大的国家,最后的事情我们将继续为美国人民而战
+
+===== 悬疑独白 片段6 =====
+旧版直译：
+   The truth is i never wanted any of this.
+   → 事实是我从来不想要这些
+   But when you find something.
+   → 但当你发现什么的时候
+   That nobody else can see.
+   → 没人能看见
+   You have two choices.
+   → 你有两个选择
+   You either walk away.
+   → 你要么走开
+   Or you burn it all down.
+   → 或者你把它烧了
+现在：
+   [17词 759ms REPEAT] The truth is i never wanted any of this but when you find something that nobody else.
+   → 事实是,我从来不想要任何这一切... ...但是当你找到一些别人都找不到的东西时
+   [6词 155ms -] Can see you have two choices.
+   → 看得出你有两个选择
+   [10词 239ms HALF] You either walk away or you burn it all down.
+   → 你要么走开要么把它烧掉
+
+===== 编程教程 片段6 =====
+旧版直译：
+   The problem with this approach.
+   → 这种办法的问题。
+   Is that every time you call the function.
+   → 就是你每次叫这个函数
+   It creates a new array.
+   → 它创造了一个新的阵列。
+   Which means you're allocating memory.
+   → 这意味着你在分配记忆
+   Over and over again.
+   → 一遍又一遍
+   So instead we should reuse the buffer.
+   → 所以我们应该重新使用缓冲剂
+现在：
+   [9词 175ms -] The problem with this approach is that every time.
+   → 这种办法的问题每次都是这样。
+   [11词 472ms -] You call the function it creates a new array which means.
+   → 您可以调用它创建新数组的函数。
+   [10词 346ms -] You're allocating memory over and over again so instead we.
+   → 你一遍又一遍地分配记忆而不是我们
+   [4词 168ms HALF] Should reuse the buffer.
+   → 应该重新使用缓冲。
+
+===== 烹饪教程 片段6 =====
+旧版直译：
+   Now add the garlic and the ginger.
+   → 现在加上大蒜和姜汁
+   And stir for about thirty seconds.
+   → 搅拌大约30秒
+   You want it fragrant.
+   → 你想它香香。
+   But not brown.
+   → 不是棕色的
+   Then pour in the soy sauce.
+   → 然后倒酱油
+   And let it reduce.
+   → 让它减少。
+现在：
+   [4词 101ms HALF] Now add the garlic.
+   → 现在加上大蒜
+   [11词 371ms -] And the ginger and stir for about thirty seconds you want.
+   → 姜汁和搅拌大约三十秒
+   [5词 125ms HALF] It fragrant but not brown.
+   → 香但不棕
+   [6词 0ms HALF] Then pour in the soy sauce.
+   → 然后倒酱油
+   [4词 0ms -] And let it reduce.
+   → 让它减少。
+
+===== 名人访谈 片段6 =====
+旧版直译：
+   When you were starting out.
+   → 你刚开始的时候
+   Did you ever think you'd get here.
+   → 你有没有想过你会来这里
+   Not in a million years.
+   → 一百万年后不会
+   I was sleeping on a friend's couch.
+   → 我睡在朋友的沙发上
+   And auditioning for anything.
+   → 试镜什么的。
+   That would pay the rent.
+   → 这样就能付房租了
+现在：
+   [11词 176ms -] When you were starting out did you ever think you'd get.
+   → 当你开始的时候你有没有想过你会得到
+   [13词 337ms RATIO] Here not in a million years i was sleeping on a friend's couch.
+   → 我睡在朋友的沙发上
+   [9词 243ms -] And auditioning for anything that would pay the rent.
+   → 和试镜什么支付租金。
