@@ -325,10 +325,11 @@ public class SubtitleService extends Service {
                             setBadge(message);
                         }
                     });
-            ModelInstaller.deleteRecursive(new File(getFilesDir(), "model-en"));
             setBadge("加载模型…");
             mVoskModel = new Model(modelDir.getAbsolutePath());
             mRecognizer = new Recognizer(mVoskModel, SAMPLE_RATE);
+            // 新模型加载验证通过后，才删旧小模型目录（删早了新模型加载失败就没有回退路径）
+            ModelInstaller.deleteRecursive(new File(getFilesDir(), "model-en"));
             // 打开词级输出：只有拿到每个词的置信度，才能把背景音乐「听」出来的
             // 幻觉词挡在门外（BGM 产生的词置信度普遍很低）。
             mRecognizer.setWords(true);
@@ -342,6 +343,8 @@ public class SubtitleService extends Service {
         } catch (Throwable t) {
             Log.e(TAG, "模型准备失败", t);
             CrashGuard.save(this, "prepareAndRun", t);
+            // 新模型可能复制损坏：清掉安装标记，下次启动重新复制；旧模型此时还没删，不卡死
+            new File(getFilesDir(), "model-en-lgraph/.installed").delete();
             fail("模型准备失败：" + t.getClass().getSimpleName());
             return;
         }
