@@ -47,6 +47,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -127,7 +128,7 @@ public class SubtitleService extends Service {
     private final HashMap<Long, TextView> mZhById = new HashMap<Long, TextView>();
     private final HashMap<Long, TextView> mEnById = new HashMap<Long, TextView>();
     private final HashMap<Long, View> mItemById = new HashMap<Long, View>();
-    private final HashMap<Long, Long> mTextVersion = new HashMap<Long, Long>();
+    private final ConcurrentHashMap<Long, Long> mTextVersion = new ConcurrentHashMap<Long, Long>();
     private final ArrayDeque<Long> mOrder = new ArrayDeque<Long>();
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
@@ -486,6 +487,7 @@ public class SubtitleService extends Service {
 
     // 性能读数（滑动平均），显示在字幕条最下面那行小字
     private long mAsrMs, mMtMs, mMtLatencyMs;
+    private int mPeakQueue;
     private float mConf;
     private int mRejectRun;
     private int mPerfTick;
@@ -555,7 +557,7 @@ public class SubtitleService extends Service {
         if (mConf > 0f) {
             sb.append(" · 可信 ").append(Math.round(mConf * 100)).append("%");
         }
-        sb.append(" · 队列 ").append(mMtQueue.size());
+        sb.append(" · 队列峰值 ").append(mPeakQueue);
         setPerf(sb.toString());
     }
 
@@ -684,6 +686,7 @@ public class SubtitleService extends Service {
                 clearPlaceholder(dropped.id);
             }
         }
+        mPeakQueue = Math.max(mPeakQueue, mMtQueue.size());
     }
 
     /** 清掉某句还没等到翻译的中文占位 */
@@ -773,6 +776,10 @@ public class SubtitleService extends Service {
                         break;
                     }
                     if (job == null) {
+                        continue;
+                    }
+                    Long currentVersion = mTextVersion.get(job.id);
+                    if (currentVersion == null || currentVersion.longValue() != job.version) {
                         continue;
                     }
                     String zh;
