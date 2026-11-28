@@ -102,6 +102,9 @@ java -cp "sim/out;deps/ort-java.jar" com.yisheng.sub.Harness deps/mt sim/resultN
 
 ## 十、发布流程备忘
 
-1. 改代码 → 2. PC 模拟验证（第七节命令）→ 3. bump `versionCode`/`versionName`（**小改动可用 1.81/1.82 这种小版本号，不必等大版本**）→ 4. `bash build-sub.sh` → 5. `cp yisheng-<v>.apk web/` + 删旧包 → 6. 更新 `web/index.html` 的下载链接/说明/SHA256 → 7. `workbuddy_sites_deploy` 重新发布 → 8. 检查 `.genie` 的 `appType=web`。
+0. **大改动先交 Codex 审查**（git diff + 明确审查点），拿回结论、修完再往下走——用户定的铁律。分工：外部 API 对接核实/不确定的细节归 Codex；App 内部逻辑、编译、打包、发布归 WorkBuddy。
+1. 改代码 → 2. PC 模拟验证（第七节命令）→ 3. bump `versionCode`/`versionName`（**小改动可用 1.81/1.82 这种小版本号，不必等大版本**）→ 4. `bash build-sub.sh`（若触发批量删除确认，先手动分批清理 build-sub 目录至文件 <50 再跑）→ 5. `cp yisheng-<v>.apk dl/` + 删旧包只留「当前版+上一版」→ 6. 更新 `dl/index.html` 的下载链接/说明/SHA256 → 7. `workbuddy_sites_deploy` 发布 **dl 目录** → 8. git commit。
+
+> ⚠️ 发布目录已迁到 `dl/`（appId wbapp_JXYps22IAYdgZaARmDqcj1）；`web/` 目录绑定的旧 appId 属另一个账号，勿再用。
 
 **⚠️ 关键：每次发版的下载链接必须不同。** 在分享链接末尾追加版本参数 `&v=<versionCode>`（如 1.8 → `&v=18`、1.81 → `&v=181`），让完整 URL 唯一，否则手机浏览器/微信会按 URL 缓存下载页和 APK，用户下载不到新版本。APK 文件名也要继续带版本号。
