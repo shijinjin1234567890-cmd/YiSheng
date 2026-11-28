@@ -18,7 +18,6 @@ public final class OnlineTranslator {
 
     private static final String ENDPOINT =
             "https://fanyi-api.baidu.com/api/trans/vip/translate";
-    private static final long MIN_REQUEST_INTERVAL_MS = 1100L; // Standard plan: 1 QPS.
     private static final int MAX_QUERY_CHARS = 1000;
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
     private static final AtomicLong LAST_SALT = new AtomicLong(0L);
@@ -26,13 +25,21 @@ public final class OnlineTranslator {
     private final String appId;
     private final String secret;
     private final int timeoutMs;
+    private final long minRequestIntervalMs;
     private volatile long lastRequestAtMs;
     private volatile boolean locallyRateLimited;
 
+    /** Standard plan (1 QPS) by default. */
     public OnlineTranslator(String appId, String secret, int timeoutMs) {
+        this(appId, secret, timeoutMs, 1100L);
+    }
+
+    /** @param minRequestIntervalMs local pacing: 1100L standard plan (1 QPS), 110L advanced plan (10 QPS). */
+    public OnlineTranslator(String appId, String secret, int timeoutMs, long minRequestIntervalMs) {
         this.appId = appId == null ? "" : appId.trim();
         this.secret = secret == null ? "" : secret.trim();
         this.timeoutMs = Math.max(1000, timeoutMs);
+        this.minRequestIntervalMs = Math.max(50L, minRequestIntervalMs);
     }
 
     public boolean configured() {
@@ -59,7 +66,7 @@ public final class OnlineTranslator {
         }
 
         long now = System.nanoTime() / 1000000L;
-        if (lastRequestAtMs != 0L && now - lastRequestAtMs < MIN_REQUEST_INTERVAL_MS) {
+        if (lastRequestAtMs != 0L && now - lastRequestAtMs < minRequestIntervalMs) {
             locallyRateLimited = true;
             return null;
         }

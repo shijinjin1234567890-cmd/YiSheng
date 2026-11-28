@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
     private Button mStartBtn;
     private EditText mAppId;
     private EditText mSecret;
+    private android.widget.CheckBox mAdvanced;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -238,6 +239,15 @@ public class MainActivity extends Activity {
         slp.topMargin = dp(8);
         card.addView(mSecret, slp);
 
+        mAdvanced = new android.widget.CheckBox(this);
+        mAdvanced.setText("我开通的是高级版（已实名认证，QPS=10）\n勾选后在线翻译更跟得上快语速；不确定就别勾");
+        mAdvanced.setTextColor(Color.parseColor("#B9C8DF"));
+        mAdvanced.setTextSize(12.5f);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(6);
+        card.addView(mAdvanced, clp);
+
         Button save = new Button(this);
         save.setText("保存翻译设置");
         save.setTextSize(15);
@@ -258,6 +268,7 @@ public class MainActivity extends Activity {
                 getSharedPreferences("mt", MODE_PRIVATE).edit()
                         .putString("baidu_appid", id)
                         .putString("baidu_secret", sec)
+                        .putBoolean("baidu_advanced", mAdvanced.isChecked())
                         .apply();
                 Toast.makeText(MainActivity.this,
                         TextUtils.isEmpty(id) || TextUtils.isEmpty(sec)
@@ -271,6 +282,7 @@ public class MainActivity extends Activity {
         android.content.SharedPreferences sp = getSharedPreferences("mt", MODE_PRIVATE);
         mAppId.setText(sp.getString("baidu_appid", ""));
         mSecret.setText(sp.getString("baidu_secret", ""));
+        mAdvanced.setChecked(sp.getBoolean("baidu_advanced", false));
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

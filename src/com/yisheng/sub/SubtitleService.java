@@ -815,7 +815,10 @@ public class SubtitleService extends Service {
             String secret = sp.getString("baidu_secret", "");
             if (appId != null && !appId.trim().isEmpty()
                     && secret != null && !secret.trim().isEmpty()) {
-                mOnline = new com.yisheng.mt.OnlineTranslator(appId.trim(), secret.trim(), 3000);
+                // 高级版（实名认证）QPS=10，本地限速 110ms；标准版 QPS=1 保持 1100ms
+                boolean advanced = sp.getBoolean("baidu_advanced", false);
+                mOnline = new com.yisheng.mt.OnlineTranslator(appId.trim(), secret.trim(),
+                        1500, advanced ? 110L : 1100L);
             }
         } catch (Throwable ignored) {
             mOnline = null;
