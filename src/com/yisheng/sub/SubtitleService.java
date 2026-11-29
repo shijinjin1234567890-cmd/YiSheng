@@ -20,6 +20,7 @@ import android.media.AudioRecord;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -43,6 +44,7 @@ import org.vosk.Model;
 import org.vosk.Recognizer;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -54,6 +56,16 @@ import java.util.concurrent.TimeUnit;
 public class SubtitleService extends Service {
 
     private static final String TAG = "SubtitleService";
+
+    /** 高清识别模型（社区公认 Vosk 英文效果最好），首次启动联网下载一次，之后纯离线 */
+    private static final String DAANZU_URL =
+            "https://alphacephei.com/vosk/models/vosk-model-en-us-daanzu-20200905-lgraph.zip";
+    private static final String DAANZU_DIR = "model-en-daanzu";
+    /** 下载（约 130MB zip）+ 解压 + 保留旧模型回退，一共需要约 1.5GB 空闲 */
+    private static final long DAANZU_MIN_FREE_BYTES = 1610612736L;
+    /** 内置回退模型（assets 打包，随 APK 分发） */
+    private static final String BUNDLED_ASSET = "model-en";
+    private static final String BUNDLED_DIR = "model-en-lgraph";
 
     public static final String ACTION_START = "com.yisheng.sub.START";
     public static final String ACTION_STOP = "com.yisheng.sub.STOP";
@@ -105,6 +117,13 @@ public class SubtitleService extends Service {
     private final LinkedBlockingQueue<Job> mMtQueue = new LinkedBlockingQueue<Job>(3);
 
     private final SentenceSplitter mSplitter = new SentenceSplitter();
+
+    private final ModelInstaller.Progress mInstallProgress = new ModelInstaller.Progress() {
+        @Override
+        public void onStep(String message) {
+            setBadge(message);
+        }
+    };
 
     private WindowManager mWindowManager;
     private View mOverlay;
@@ -298,7 +317,58 @@ public class SubtitleService extends Service {
         return true;
     }
 
+    /** 本次启动用的模型来源：true=联网下载的高清模型，false=APK 内置。加载失败回退判据。 */
+    private boolean mAsrFromDaanzu;
+
+    /**
+     * 优先用联网下载的高清模型（daanzu）；未装/下载失败/本机加载失败过（.disabled 标记）
+     * 都回退到 APK 内置模型。计费网络不主动下 130MB，留到 WiFi 下重启再升。
+     */
+    private File obtainAsrModel() throws IOException {
+        boolean installed = new File(getFilesDir(), DAANZU_DIR + "/.installed").exists();
+        boolean disabled = new File(getFilesDir(), DAANZU_DIR + ".disabled").exists();
+        if (disabled) {
+            Log.i(TAG, "高清模型本机加载失败过，跳过重下，直接用内置模型");
+        } else if (installed) {
+            // 已装好，ensureDownloaded 看标记直接返回
+        } else if (onMeteredNetwork()) {
+            setBadge("高清识别模型约 130MB：当前是计费网络，先用内置模型"
+                    + "（WiFi 下重启应用自动升级）");
+        } else {
+            setBadge("首次需联网下载高清识别模型（约 130MB，仅一次，之后离线可用）");
+        }
+        if (!disabled) {
+            try {
+                File dir = ModelInstaller.ensureDownloaded(this, DAANZU_DIR, DAANZU_URL,
+                        DAANZU_MIN_FREE_BYTES, mInstallProgress);
+                mAsrFromDaanzu = true;
+                return dir;
+            } catch (Throwable t) {
+                Log.w(TAG, "高清模型获取失败，回退内置模型", t);
+                CrashGuard.save(this, "daanzuFetch", t);
+                if (!installed) {
+                    setBadge("高清模型下载失败，先用内置模型");
+                }
+            }
+        }
+        mAsrFromDaanzu = false;
+        return ModelInstaller.ensure(this, BUNDLED_ASSET, BUNDLED_DIR, mInstallProgress);
+    }
+
+    private boolean onMeteredNetwork() {
+        try {
+            ConnectivityManager cm =
+                    (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            return cm != null && cm.isActiveNetworkMetered();
+        } catch (Throwable ignored) {
+            // 判断不了就当作计费网络：宁可不下载，也不冒险烧用户流量
+            return true;
+        }
+    }
+
     private void prepareAndRun() {
+        // 声明在 try 外面：catch 里清安装标记时要用（try 块内声明的变量 catch 看不到）
+        File modelDir = null;
         try {
             String[] abis = Build.SUPPORTED_ABIS;
             boolean arm64 = false;
@@ -316,20 +386,38 @@ public class SubtitleService extends Service {
             } catch (Throwable ignored) {
                 // LibVosk 内部也会尝试加载，这里只是多一层保险
             }
-            setBadge("首次准备模型，约 20 秒…");
-            // 目标目录名带 lgraph：升级大模型后强制重新复制，并清掉旧小模型目录
-            File modelDir = ModelInstaller.ensure(this, "model-en", "model-en-lgraph",
-                    new ModelInstaller.Progress() {
-                        @Override
-                        public void onStep(String message) {
-                            setBadge(message);
-                        }
-                    });
+            modelDir = obtainAsrModel();
             setBadge("加载模型…");
-            mVoskModel = new Model(modelDir.getAbsolutePath());
-            mRecognizer = new Recognizer(mVoskModel, SAMPLE_RATE);
-            // 新模型加载验证通过后，才删旧小模型目录（删早了新模型加载失败就没有回退路径）
-            ModelInstaller.deleteRecursive(new File(getFilesDir(), "model-en"));
+            try {
+                mVoskModel = new Model(modelDir.getAbsolutePath());
+                mRecognizer = new Recognizer(mVoskModel, SAMPLE_RATE);
+            } catch (Throwable t) {
+                // 注意按「来源」判断而不是目录名：zip 多套一层目录时 modelDir.getName()
+                // 是 vosk-model-xxx，不等于 DAANZU_DIR，按名字判断会漏掉回退
+                if (!mAsrFromDaanzu) {
+                    throw t;
+                }
+                // 下载的模型加载失败（Model 或 Recognizer 任一环节）：不立刻重下 130MB，
+                // 标记停用并回退内置模型
+                Log.w(TAG, "高清模型加载失败，回退内置模型", t);
+                CrashGuard.save(this, "daanzuLoad", t);
+                try {
+                    new File(getFilesDir(), DAANZU_DIR + ".disabled").createNewFile();
+                } catch (Throwable ignored) {
+                }
+                ModelInstaller.deleteRecursive(modelDir);
+                setBadge("高清模型在本机加载失败，已回退内置模型");
+                mAsrFromDaanzu = false;
+                modelDir = ModelInstaller.ensure(this, BUNDLED_ASSET, BUNDLED_DIR,
+                        mInstallProgress);
+                mVoskModel = new Model(modelDir.getAbsolutePath());
+                mRecognizer = new Recognizer(mVoskModel, SAMPLE_RATE);
+            }
+            // 新模型和识别器都验证通过后，才删旧模型目录（删早了新模型加载失败就没有回退路径）
+            ModelInstaller.deleteRecursive(new File(getFilesDir(), BUNDLED_ASSET));
+            if (mAsrFromDaanzu) {
+                ModelInstaller.deleteRecursive(new File(getFilesDir(), BUNDLED_DIR));
+            }
             // 打开词级输出：只有拿到每个词的置信度，才能把背景音乐「听」出来的
             // 幻觉词挡在门外（BGM 产生的词置信度普遍很低）。
             mRecognizer.setWords(true);
@@ -343,8 +431,13 @@ public class SubtitleService extends Service {
         } catch (Throwable t) {
             Log.e(TAG, "模型准备失败", t);
             CrashGuard.save(this, "prepareAndRun", t);
-            // 新模型可能复制损坏：清掉安装标记，下次启动重新复制；旧模型此时还没删，不卡死
-            new File(getFilesDir(), "model-en-lgraph/.installed").delete();
+            // 复制/解压可能损坏：清掉安装标记，下次启动重来；旧模型此时还没删，不卡死
+            // 标记在模型根目录：modelDir 可能是 daanzu 里剥出来的子目录，要回到根上删
+            if (modelDir != null) {
+                File stampDir = mAsrFromDaanzu
+                        ? new File(getFilesDir(), DAANZU_DIR) : modelDir;
+                new File(stampDir, ".installed").delete();
+            }
             fail("模型准备失败：" + t.getClass().getSimpleName());
             return;
         }
