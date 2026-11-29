@@ -402,9 +402,10 @@ public class SubtitleService extends Service {
             if (noiseFloor > 2200f) {
                 noiseFloor = 2200f;
             }
-            // 2.2 倍底噪 = 约 7dB，语音和背景的分界线；绝对下限只留 80，
-            // 保证「抖音音量开很小」也能进得来
-            int gate = Math.max(80, (int) (noiseFloor * 2.2f));
+            // 1.6 倍底噪 = 约 4dB。原 2.2 倍（7dB）太苛刻：BGM 大的视频里人声
+            // 常常只有 BGM 的 1.2~1.8 倍，永远激活不了识别器，表现为「识别不到」。
+            // BGM 本身平稳贴着底噪，不会超过 1.6 倍，不会误触发；绝对下限 80 保留。
+            int gate = Math.max(80, (int) (noiseFloor * 1.6f));
             boolean voiced = rms > gate;
             long now = System.currentTimeMillis();
 
@@ -586,7 +587,8 @@ public class SubtitleService extends Service {
                     SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             mRecord = new AudioRecord.Builder()
                     .setAudioFormat(format)
-                    .setBufferSizeInBytes(Math.max(minBuf * 2, 16384))
+                    // 大模型单帧处理更耗时，缓冲区给到约 2 秒吸收抖动，防溢出丢音频
+                    .setBufferSizeInBytes(Math.max(minBuf * 4, 65536))
                     .setAudioPlaybackCaptureConfig(config)
                     .build();
             if (mRecord.getState() != AudioRecord.STATE_INITIALIZED) {
