@@ -7,21 +7,27 @@ sim/out/
 *.apk
 *.apk.idsig
 
-# ===== 大体积二进制：SDK / AAR / 模型 =====
-# 可用 fetch_mt.py 或官方渠道重新下载，不进 git
-sdk/
-deps/*.aar
-deps/*.jar
-deps/mt/
-deps/vosk-en.zip
-assets/model-en/
-assets/mt/
-
 # ===== 密钥（泄露即废，绝不提交）=====
 keystore.jks
+
+# ===== 旧 Vosk 模型目录（已弃用，换 sherpa 后不再需要）=====
+assets/model-en/
 
 # ===== SDK 命令行工具压缩包（可从官方重新下载）=====
 tools/cmdtools.zip
 
+# ===== 解包产生的临时目录（deps/sherpa/_unpack、_static 等）=====
+deps/sherpa/_unpack/
+deps/sherpa/_static/
+
+# ===== 历史探针 / 已弃用的下载镜像（协作者不需要，仅本机开发遗留）=====
+probe-sherpa/
+mirror/
+build-probe.sh
+build.sh
+
 # ===== 运行日志 =====
 *.log
+
+# 说明：模型 / SDK / AAR 等大文件现改由 Git LFS 管理（见 .gitattributes），
+# 不再 ignore。协作者 clone 前需先装 git-lfs。

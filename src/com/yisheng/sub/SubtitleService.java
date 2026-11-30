@@ -20,7 +20,6 @@ import android.media.AudioRecord;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
-import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -38,10 +37,15 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-import org.vosk.Model;
-import org.vosk.Recognizer;
+import com.k2fsa.sherpa.onnx.EndpointConfig;
+import com.k2fsa.sherpa.onnx.EndpointRule;
+import com.k2fsa.sherpa.onnx.FeatureConfig;
+import com.k2fsa.sherpa.onnx.OnlineModelConfig;
+import com.k2fsa.sherpa.onnx.OnlineRecognizer;
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
+import com.k2fsa.sherpa.onnx.OnlineRecognizerResult;
+import com.k2fsa.sherpa.onnx.OnlineStream;
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
 
 import java.io.File;
 import java.io.IOException;
@@ -57,15 +61,9 @@ public class SubtitleService extends Service {
 
     private static final String TAG = "SubtitleService";
 
-    /** 高清识别模型（社区公认 Vosk 英文效果最好），首次启动联网下载一次，之后纯离线 */
-    private static final String DAANZU_URL =
-            "https://alphacephei.com/vosk/models/vosk-model-en-us-daanzu-20200905-lgraph.zip";
-    private static final String DAANZU_DIR = "model-en-daanzu";
-    /** 下载（约 130MB zip）+ 解压 + 保留旧模型回退，一共需要约 1.5GB 空闲 */
-    private static final long DAANZU_MIN_FREE_BYTES = 1610612736L;
-    /** 内置回退模型（assets 打包，随 APK 分发） */
-    private static final String BUNDLED_ASSET = "model-en";
-    private static final String BUNDLED_DIR = "model-en-lgraph";
+    /** 内置识别模型（assets 打包，随 APK 分发）——sherpa Zipformer-en int8 散文件 */
+    private static final String BUNDLED_ASSET = "sherpa";
+    private static final String BUNDLED_DIR = "sherpa-model";
 
     public static final String ACTION_START = "com.yisheng.sub.START";
     public static final String ACTION_STOP = "com.yisheng.sub.STOP";
@@ -84,12 +82,14 @@ public class SubtitleService extends Service {
     private static final int MERGE_MAX_WORDS = 7;    // 只有这么短的尾巴才值得并进去
     private static final int MERGE_CAP = 24;         // 并完不超过这么多词，否则放它当新的一行
 
-    // 识别器自己的断句参数：0.35 秒停顿就收尾、最长 3 秒切一段。
-    // 它切得碎没关系——下面的 SentenceSplitter 会把这些碎片重新拼回完整的句子。
-    // 3 秒是个平衡点：再长就要等它吐字，再短则会话上下文不够、词识别率下降。
-    private static final float EP_START_MAX = 3.0f;
-    private static final float EP_END = 0.35f;
-    private static final float EP_MAX = 3.0f;
+    // sherpa 端点检测起测参数（非官方默认，需真机扫描调优）。
+    // rule1：纯 2.4s 静音收尾；rule2：已解码文本后 1.2s 静音收尾；
+    // rule3：语音累计超 20s 后，0.4s 静音即可切出（防止长句被 1.2s 拖太久）。
+    // 让 Zipformer 自己切到更自然的句界，减少碎片；SentenceSplitter 再按句法重拼。
+    private static final float EP_RULE1_SIL = 2.4f;
+    private static final float EP_RULE2_SIL = 1.2f;
+    private static final float EP_RULE3_SIL = 0.4f;
+    private static final float EP_RULE3_LEN = 20.0f;
 
     private static final int NOTIF_ID = 2001;
     private static final String CHANNEL = "subtitle";
@@ -104,8 +104,8 @@ public class SubtitleService extends Service {
     private VirtualDisplay mVirtualDisplay;
     private ImageReader mImageReader;
     private AudioRecord mRecord;
-    private Model mVoskModel;
-    private Recognizer mRecognizer;
+    private OnlineRecognizer mAsr;
+    private OnlineStream mStream;
     private Thread mWorker;
     private volatile boolean mRunning;
 
@@ -317,53 +317,49 @@ public class SubtitleService extends Service {
         return true;
     }
 
-    /** 本次启动用的模型来源：true=联网下载的高清模型，false=APK 内置。加载失败回退判据。 */
-    private boolean mAsrFromDaanzu;
-
     /**
-     * 优先用联网下载的高清模型（daanzu）；未装/下载失败/本机加载失败过（.disabled 标记）
-     * 都回退到 APK 内置模型。计费网络不主动下 130MB，留到 WiFi 下重启再升。
+     * sherpa Zipformer-en int8 模型已内置进 APK（assets/sherpa），随包分发、纯离线。
+     * 5 个散文件（encoder/decoder/joiner/tokens/bpe）复制到 filesDir 后用绝对路径加载。
      */
     private File obtainAsrModel() throws IOException {
-        boolean installed = new File(getFilesDir(), DAANZU_DIR + "/.installed").exists();
-        boolean disabled = new File(getFilesDir(), DAANZU_DIR + ".disabled").exists();
-        if (disabled) {
-            Log.i(TAG, "高清模型本机加载失败过，跳过重下，直接用内置模型");
-        } else if (installed) {
-            // 已装好，ensureDownloaded 看标记直接返回
-        } else if (onMeteredNetwork()) {
-            setBadge("高清识别模型约 130MB：当前是计费网络，先用内置模型"
-                    + "（WiFi 下重启应用自动升级）");
-        } else {
-            setBadge("首次需联网下载高清识别模型（约 130MB，仅一次，之后离线可用）");
-        }
-        if (!disabled) {
-            try {
-                File dir = ModelInstaller.ensureDownloaded(this, DAANZU_DIR, DAANZU_URL,
-                        DAANZU_MIN_FREE_BYTES, mInstallProgress);
-                mAsrFromDaanzu = true;
-                return dir;
-            } catch (Throwable t) {
-                Log.w(TAG, "高清模型获取失败，回退内置模型", t);
-                CrashGuard.save(this, "daanzuFetch", t);
-                if (!installed) {
-                    setBadge("高清模型下载失败，先用内置模型");
-                }
-            }
-        }
-        mAsrFromDaanzu = false;
         return ModelInstaller.ensure(this, BUNDLED_ASSET, BUNDLED_DIR, mInstallProgress);
     }
 
-    private boolean onMeteredNetwork() {
-        try {
-            ConnectivityManager cm =
-                    (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            return cm != null && cm.isActiveNetworkMetered();
-        } catch (Throwable ignored) {
-            // 判断不了就当作计费网络：宁可不下载，也不冒险烧用户流量
-            return true;
-        }
+    /** 组装 sherpa Zipformer 流式识别配置（显式起测参数，非官方默认） */
+    private OnlineRecognizerConfig buildAsrConfig(File modelDir) {
+        String dir = modelDir.getAbsolutePath();
+        String enc = dir + "/encoder-epoch-99-avg-1-chunk-16-left-64.int8.onnx";
+        String dec = dir + "/decoder-epoch-99-avg-1-chunk-16-left-64.int8.onnx";
+        String joi = dir + "/joiner-epoch-99-avg-1-chunk-16-left-64.int8.onnx";
+        String tok = dir + "/tokens.txt";
+
+        FeatureConfig feat = new FeatureConfig(SAMPLE_RATE, 80, 0.0f);
+
+        OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
+        transducer.setEncoder(enc);
+        transducer.setDecoder(dec);
+        transducer.setJoiner(joi);
+
+        OnlineModelConfig model = new OnlineModelConfig();
+        model.setTransducer(transducer);
+        model.setTokens(tok);
+        model.setNumThreads(Math.min(4, Runtime.getRuntime().availableProcessors()));
+        model.setDebug(false);
+
+        EndpointRule rule1 = new EndpointRule(false, EP_RULE1_SIL, 0.0f);
+        EndpointRule rule2 = new EndpointRule(true, EP_RULE2_SIL, 0.0f);
+        EndpointRule rule3 = new EndpointRule(false, EP_RULE3_SIL, EP_RULE3_LEN);
+        EndpointConfig endpoint = new EndpointConfig(rule1, rule2, rule3);
+
+        OnlineRecognizerConfig cfg = new OnlineRecognizerConfig();
+        cfg.setFeatConfig(feat);
+        cfg.setModelConfig(model);
+        cfg.setEndpointConfig(endpoint);
+        cfg.setEnableEndpoint(true);
+        cfg.setDecodingMethod("greedy_search");
+        cfg.setMaxActivePaths(4);
+        cfg.setBlankPenalty(0.0f);
+        return cfg;
     }
 
     private void prepareAndRun() {
@@ -382,61 +378,23 @@ public class SubtitleService extends Service {
                 return;
             }
             try {
-                System.loadLibrary("vosk");
+                System.loadLibrary("sherpa-onnx-jni");
             } catch (Throwable ignored) {
-                // LibVosk 内部也会尝试加载，这里只是多一层保险
+                // sherpa 类的 companion 也会加载，这里只是多一层保险
             }
             modelDir = obtainAsrModel();
             setBadge("加载模型…");
-            try {
-                mVoskModel = new Model(modelDir.getAbsolutePath());
-                mRecognizer = new Recognizer(mVoskModel, SAMPLE_RATE);
-            } catch (Throwable t) {
-                // 注意按「来源」判断而不是目录名：zip 多套一层目录时 modelDir.getName()
-                // 是 vosk-model-xxx，不等于 DAANZU_DIR，按名字判断会漏掉回退
-                if (!mAsrFromDaanzu) {
-                    throw t;
-                }
-                // 下载的模型加载失败（Model 或 Recognizer 任一环节）：不立刻重下 130MB，
-                // 标记停用并回退内置模型
-                Log.w(TAG, "高清模型加载失败，回退内置模型", t);
-                CrashGuard.save(this, "daanzuLoad", t);
-                try {
-                    new File(getFilesDir(), DAANZU_DIR + ".disabled").createNewFile();
-                } catch (Throwable ignored) {
-                }
-                ModelInstaller.deleteRecursive(modelDir);
-                setBadge("高清模型在本机加载失败，已回退内置模型");
-                mAsrFromDaanzu = false;
-                modelDir = ModelInstaller.ensure(this, BUNDLED_ASSET, BUNDLED_DIR,
-                        mInstallProgress);
-                mVoskModel = new Model(modelDir.getAbsolutePath());
-                mRecognizer = new Recognizer(mVoskModel, SAMPLE_RATE);
-            }
-            // 新模型和识别器都验证通过后，才删旧模型目录（删早了新模型加载失败就没有回退路径）
-            ModelInstaller.deleteRecursive(new File(getFilesDir(), BUNDLED_ASSET));
-            if (mAsrFromDaanzu) {
-                ModelInstaller.deleteRecursive(new File(getFilesDir(), BUNDLED_DIR));
-            }
-            // 打开词级输出：只有拿到每个词的置信度，才能把背景音乐「听」出来的
-            // 幻觉词挡在门外（BGM 产生的词置信度普遍很低）。
-            mRecognizer.setWords(true);
-            // 故意让识别器切得「碎」：0.35 秒停顿就收尾、最长 3 秒切一段。
-            // 它切在哪不重要，句子边界由 SentenceSplitter 按句法重新决定。
-            try {
-                mRecognizer.setEndpointerDelays(EP_START_MAX, EP_END, EP_MAX);
-            } catch (Throwable ignored) {
-                // 老 native 库没有这个接口也能跑，只是碎片会稀一点
-            }
+            mAsr = new OnlineRecognizer(null, buildAsrConfig(modelDir));
+            mStream = mAsr.createStream("");
+            // 新模型加载成功后删掉旧 Vosk 模型目录（assets/model-en 已被替换，filesDir 里的旧目录删掉省空间）
+            ModelInstaller.deleteRecursive(new File(getFilesDir(), "model-en"));
+            ModelInstaller.deleteRecursive(new File(getFilesDir(), "model-en-lgraph"));
         } catch (Throwable t) {
             Log.e(TAG, "模型准备失败", t);
             CrashGuard.save(this, "prepareAndRun", t);
             // 复制/解压可能损坏：清掉安装标记，下次启动重来；旧模型此时还没删，不卡死
-            // 标记在模型根目录：modelDir 可能是 daanzu 里剥出来的子目录，要回到根上删
             if (modelDir != null) {
-                File stampDir = mAsrFromDaanzu
-                        ? new File(getFilesDir(), DAANZU_DIR) : modelDir;
-                new File(stampDir, ".installed").delete();
+                new File(modelDir, ".installed").delete();
             }
             fail("模型准备失败：" + t.getClass().getSimpleName());
             return;
@@ -452,6 +410,7 @@ public class SubtitleService extends Service {
         startTranslation();
 
         short[] buffer = new short[CHUNK];
+        float[] fbuf = new float[CHUNK];   // sherpa 要 float 采样（-1.0~1.0）
         // 底噪估计：旧代码只在「比底噪更安静」时才更新，等于只降不升，
         // 于是小音量语音被判成静音、嘈杂环境又永远不待机。改成快降慢升。
         float noiseFloor = 120f;
@@ -529,10 +488,17 @@ public class SubtitleService extends Service {
                 continue;
             }
 
-            boolean end;
             long t0 = System.nanoTime();
             try {
-                end = mRecognizer.acceptWaveForm(buffer, n);
+                // short→float（-1.0~1.0），sherpa 的 acceptWaveform 第二参数是采样率 16000
+                for (int i = 0; i < n; i++) {
+                    fbuf[i] = buffer[i] / 32768f;
+                }
+                mStream.acceptWaveform(fbuf, SAMPLE_RATE);
+                // Codex 复核：ready 时持续 decode 到不 ready 为止，不能只 if 一次
+                while (mAsr.isReady(mStream)) {
+                    mAsr.decode(mStream);
+                }
             } catch (Exception e) {
                 continue;
             }
@@ -542,26 +508,31 @@ public class SubtitleService extends Service {
                 publishPerf();
             }
 
-            if (end) {
+            if (mAsr.isEndpoint(mStream)) {
                 lastFinalAt = now;
-                String json = mRecognizer.getResult();
-                String frag = pick(json, "text");
+                OnlineRecognizerResult r = mAsr.getResult(mStream);
+                String frag = r.getText();
+                // 端点后必须 reset，否则上下文串扰到下一句
+                mAsr.reset(mStream);
                 if (frag != null && !frag.trim().isEmpty()) {
-                    float conf = avgConf(json);
-                    mConf = mConf == 0f ? conf : (mConf * 4 + conf) / 5f;
-                    if (acceptFragment(frag, conf)) {
+                    // 置信度过滤首轮关闭（Codex 复核：ysProbs 不是词级置信度，阈值不可沿用），
+                    // 只靠 FILLER 拟声词过滤 + 底噪门控挡 BGM。归一成全小写喂断句器。
+                    String norm = frag.trim().toLowerCase();
+                    if (isFillerOnly(norm)) {
+                        mRejectRun++;
+                        if (mRejectRun >= 4) {
+                            mRejectRun = 0;
+                            mSplitter.clear();
+                        }
+                    } else {
                         mRejectRun = 0;
-                        mSplitter.push(frag);
+                        mSplitter.push(norm);
                         drainSentences();
-                    } else if (++mRejectRun >= 4) {
-                        // 连续好几段都不可信：这段基本是音乐/噪音，
-                        // 把它攒着的半句一起丢掉，免得吐出一句残缺的话
-                        mRejectRun = 0;
-                        mSplitter.clear();
                     }
                 }
             } else if (++mPartialTick % 3 == 0) {
-                pushPartial(pick(mRecognizer.getPartialResult(), "partial"));
+                // 非端点时 getResult 返回当前 partial 文本（官方确认）
+                pushPartial(mAsr.getResult(mStream).getText());
             }
         }
         setBadge("已停止");
@@ -590,49 +561,13 @@ public class SubtitleService extends Service {
     // 性能读数（滑动平均），显示在字幕条最下面那行小字
     private long mAsrMs, mMtMs, mMtLatencyMs;
     private int mPeakQueue;
-    private float mConf;
     private int mRejectRun;
     private int mPerfTick;
 
-    /** 取这一段的平均置信度；没有词级数据时当作可信 */
-    private static float avgConf(String json) {
-        try {
-            JSONArray arr = new JSONObject(json).optJSONArray("result");
-            if (arr == null || arr.length() == 0) {
-                return 1f;
-            }
-            float sum = 0f;
-            int n = 0;
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject w = arr.optJSONObject(i);
-                if (w == null) {
-                    continue;
-                }
-                sum += (float) w.optDouble("conf", 1.0);
-                n++;
-            }
-            return n == 0 ? 1f : sum / n;
-        } catch (Exception e) {
-            return 1f;
-        }
-    }
-
     /**
-     * 背景音乐被「听成」词的时候，出来的一定是又短又虚的碎片。
-     * 两条判据：极短且置信度低、或者整段置信度都不及格；再叠一层纯拟声词过滤。
+     * 纯拟声词过滤（保留，Codex 复核：置信度过滤首轮关闭，但 FILLER 过滤 + 底噪门控兜 BGM）。
+     * 背景音乐被「听成」词时，单独出现的几乎都是拟声/语气词，直接丢掉。
      */
-    private static boolean acceptFragment(String text, float conf) {
-        String t = text.trim();
-        int words = wordCount(t);
-        if (words <= 2 && conf < 0.62f) {
-            return false;
-        }
-        if (conf < 0.45f) {
-            return false;
-        }
-        return !isFillerOnly(t);
-    }
-
     private static boolean isFillerOnly(String text) {
         String[] ws = text.trim().split(" ");
         if (ws.length == 0) {
@@ -655,9 +590,6 @@ public class SubtitleService extends Service {
         StringBuilder sb = new StringBuilder("识别 ").append(mAsrMs).append("ms");
         if (mMtMs > 0) {
             sb.append(" · 推理 ").append(mMtMs).append("ms / 总延迟 ").append(mMtLatencyMs).append("ms");
-        }
-        if (mConf > 0f) {
-            sb.append(" · 可信 ").append(Math.round(mConf * 100)).append("%");
         }
         sb.append(" · 队列峰值 ").append(mPeakQueue);
         setPerf(sb.toString());
@@ -694,14 +626,6 @@ public class SubtitleService extends Service {
             Log.e(TAG, "启动音频失败", t);
             fail("抓声音失败：" + t.getClass().getSimpleName());
             return false;
-        }
-    }
-
-    private String pick(String json, String key) {
-        try {
-            return new JSONObject(json).optString(key, "");
-        } catch (Exception e) {
-            return "";
         }
     }
 
@@ -1472,19 +1396,19 @@ public class SubtitleService extends Service {
             }
         } catch (Exception ignored) {
         }
-        if (mRecognizer != null) {
+        if (mStream != null) {
             try {
-                mRecognizer.close();
+                mStream.release();
             } catch (Exception ignored) {
             }
-            mRecognizer = null;
+            mStream = null;
         }
-        if (mVoskModel != null) {
+        if (mAsr != null) {
             try {
-                mVoskModel.close();
+                mAsr.release();
             } catch (Exception ignored) {
             }
-            mVoskModel = null;
+            mAsr = null;
         }
         if (mRecord != null) {
             try {

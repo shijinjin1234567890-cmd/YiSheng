@@ -1,0 +1,26 @@
+# Git LFS：大体积二进制（模型 / SDK / 预编译 so / AAR）走 LFS 存储
+# 协作者 clone 前需先装 git-lfs（https://git-lfs.com），否则这些文件只会拿到指针占位符
+
+# 识别模型（sherpa Zipformer，约 70MB）
+deps/sherpa/*.onnx filter=lfs diff=lfs merge=lfs -text
+deps/sherpa/*.aar filter=lfs diff=lfs merge=lfs -text
+deps/sherpa/*.jar filter=lfs diff=lfs merge=lfs -text
+deps/sherpa/arm64/*.so filter=lfs diff=lfs merge=lfs -text
+deps/sherpa/bpe.model filter=lfs diff=lfs merge=lfs -text
+
+# 翻译模型（Marian en→zh，约 277MB）
+assets/mt/* filter=lfs diff=lfs merge=lfs -text
+deps/mt/* filter=lfs diff=lfs merge=lfs -text
+
+# 翻译 ORT 依赖
+deps/ort.aar filter=lfs diff=lfs merge=lfs -text
+deps/ort-java.jar filter=lfs diff=lfs merge=lfs -text
+
+# sherpa 模型内置 assets
+assets/sherpa/* filter=lfs diff=lfs merge=lfs -text
+
+# kotlin-stdlib
+deps/kotlin/*.jar filter=lfs diff=lfs merge=lfs -text
+
+# Android SDK 命令行工具（sdk/ 整个目录，约 707MB）
+sdk/** filter=lfs diff=lfs merge=lfs -text

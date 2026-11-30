@@ -1,21 +1,36 @@
 #!/bin/bash
-# 译声实时字幕版打包：Vosk JNI + 本地模型，纯 JDK + Android SDK，不依赖 Gradle
+# 译声实时字幕版打包：sherpa-onnx(Zipformer) + 本地翻译模型，纯 JDK + Android SDK，不依赖 Gradle
 set -e
 
-APP_DIR="/c/Users/13704/WorkBuddy/2026-11-08-15-48-15/android-app"
+# —— 路径自动探测：不再写死某台电脑的绝对路径，协作者 clone 后开箱即用 ——
+# 脚本所在目录即 android-app 根目录
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 SDK="$APP_DIR/sdk"
 BT="$SDK/build-tools/36.1.0"
 PLATFORM="$SDK/platforms/android-34/android.jar"
-JAVA_BIN="/d/实训/Java/bin"
 OUT="$APP_DIR/build-sub"
-AAR="$APP_DIR/deps/vosk.aar"
+SHERPA="$APP_DIR/deps/sherpa"
+KOTLIN="$APP_DIR/deps/kotlin/kotlin-stdlib-1.9.24.jar"
+
+# JDK：优先用环境变量 JAVA_HOME；未设置则回退到常见位置；仍找不到就报错提示
+if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/javac.exe" ]; then
+    JDK_ROOT="$JAVA_HOME"
+elif [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
+    JDK_ROOT="$JAVA_HOME"
+elif [ -x "/d/实训/Java/bin/javac.exe" ]; then
+    JDK_ROOT="/d/实训/Java"
+else
+    echo "!! 找不到 JDK。请先安装 JDK 21，并设置 JAVA_HOME 环境变量（或用 export JAVA_HOME=... 指定）。"
+    exit 1
+fi
+JAVA_BIN="$JDK_ROOT/bin"
+# JAVA_HOME 指向 JDK 根目录（d8/keytool 要求），Windows 下需反斜杠格式
+export JAVA_HOME="$(cygpath -w "$JDK_ROOT" 2>/dev/null || echo "$JDK_ROOT" | sed 's#^\([A-Za-z]\):/#\1:\\\\#' | sed 's#/#\\\\#g' | sed 's#\\\\$##')"
 
 # 产物文件名带上版本号：同名文件会被手机的下载管理器判定为「已经有了」而不再下载
 VERSION=$(grep -oE 'android:versionName="[^"]+"' "$APP_DIR/AndroidManifestSub.xml" | head -1 | cut -d'"' -f2)
 APK_OUT="$APP_DIR/yisheng-$VERSION.apk"
 echo "版本 $VERSION → $(basename "$APK_OUT")"
-
-export JAVA_HOME="D:\\实训\\Java"
 
 # javac / d8 都是 Windows 程序，必须喂 Windows 路径
 if command -v cygpath >/dev/null 2>&1; then
@@ -28,30 +43,36 @@ cd "$APP_DIR"
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/aar"
 
-echo "[1/9] 解包 Vosk / JNA / ONNX Runtime"
-python - "$AAR" "$APP_DIR/deps/jna.aar" "$APP_DIR/deps/ort.aar" "$OUT/aar" <<'PY'
-import sys, zipfile, os
-vosk, jna, ort, out = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+echo "[1/9] 解包 sherpa(static-link) / ORT(1.19.2 完整)"
+# sherpa 用 static-link 版：ORT 静态链接进 libsherpa-onnx-jni.so，不再依赖外部 libonnxruntime.so
+# 翻译用 1.19.2 完整版：libonnxruntime.so + libonnxruntime4j_jni.so 自洽配对
+python - "$SHERPA" "$APP_DIR/deps/ort.aar" "$OUT/aar" <<'PY'
+import sys, zipfile, os, shutil
+sherpa_dir, ort_aar, out = sys.argv[1], sys.argv[2], sys.argv[3]
 
-def pull(aar, want):
-    with zipfile.ZipFile(aar) as z:
-        for n in z.namelist():
-            for src_name, dst_name in want:
-                if n == src_name:
-                    with z.open(n) as s, open(os.path.join(out, dst_name), "wb") as d:
-                        d.write(s.read())
+static_aar = os.path.join(sherpa_dir, "sherpa-onnx-static-link-onnxruntime-2.0.3.aar")
+with zipfile.ZipFile(static_aar) as z:
+    z.extract("classes.jar", out)
+    shutil.move(os.path.join(out, "classes.jar"), os.path.join(out, "sherpa.jar"))
+    z.extract("jni/arm64-v8a/libsherpa-onnx-jni.so", out)
+    shutil.move(os.path.join(out, "jni/arm64-v8a/libsherpa-onnx-jni.so"),
+                os.path.join(out, "libsherpa-onnx-jni.so"))
 
-pull(vosk, [("classes.jar", "classes.jar"), ("jni/arm64-v8a/libvosk.so", "libvosk.so")])
-pull(jna, [("classes.jar", "jna.jar"), ("jni/arm64-v8a/libjnidispatch.so", "libjnidispatch.so")])
-pull(ort, [("classes.jar", "ort.jar"),
-           ("jni/arm64-v8a/libonnxruntime.so", "libonnxruntime.so"),
-           ("jni/arm64-v8a/libonnxruntime4j_jni.so", "libonnxruntime4j_jni.so")])
-need = ["classes.jar", "jna.jar", "ort.jar", "libvosk.so", "libjnidispatch.so",
-        "libonnxruntime.so", "libonnxruntime4j_jni.so"]
+with zipfile.ZipFile(ort_aar) as z:
+    for src, dst in [
+        ("classes.jar", "ort.jar"),
+        ("jni/arm64-v8a/libonnxruntime.so", "libonnxruntime.so"),
+        ("jni/arm64-v8a/libonnxruntime4j_jni.so", "libonnxruntime4j_jni.so"),
+    ]:
+        with z.open(src) as s, open(os.path.join(out, dst), "wb") as d:
+            d.write(s.read())
+
+need = ["sherpa.jar", "ort.jar", "libonnxruntime.so", "libsherpa-onnx-jni.so", "libonnxruntime4j_jni.so"]
 for f in need:
-    if not os.path.exists(os.path.join(out, f)):
+    p = os.path.join(out, f)
+    if not os.path.exists(p) or os.path.getsize(p) == 0:
         raise SystemExit("缺少必需文件: " + f)
-print("  jar + so 已就绪")
+print("  jar + so 已就绪（sherpa static-link + 翻译 1.19.2 完整版）")
 PY
 
 echo "[2/9] aapt2 compile + link（含 assets 模型）"
@@ -69,7 +90,7 @@ SRC_FILES=$(find "$APP_DIR/src/com/yisheng/sub" "$APP_DIR/src/com/yisheng/mt" "$
 rm -rf "$OUT/classes"
 mkdir -p "$OUT/classes"
 # 注意：编译失败必须让脚本停下，绝不能再把错误吞掉
-CP_W="$PLATFORM_W;$(cygpath -w "$OUT/aar/classes.jar");$(cygpath -w "$OUT/aar/jna.jar");$(cygpath -w "$OUT/aar/ort.jar")"
+CP_W="$PLATFORM_W;$(cygpath -w "$OUT/aar/sherpa.jar");$(cygpath -w "$OUT/aar/ort.jar");$(cygpath -w "$KOTLIN")"
 "$JAVA_BIN/javac.exe" -g -source 8 -target 8 -nowarn -encoding UTF-8 \
     -bootclasspath "$PLATFORM_W" \
     -cp "$CP_W" \
@@ -81,19 +102,22 @@ if [ "$CLASS_COUNT" -lt 4 ]; then
     exit 1
 fi
 
-echo "[4/9] d8（合并 Vosk + JNA + ORT 类）"
+echo "[4/9] d8（合并 sherpa + kotlin-stdlib + ORT 类）"
 CLASS_FILES=$(find "$OUT/classes" -name "*.class")
 "$BT/d8.bat" --lib "$PLATFORM_W" --min-api 29 --release \
     --output "$(cygpath -w "$OUT/dex")" $CLASS_FILES \
-    "$(cygpath -w "$OUT/aar/classes.jar")" "$(cygpath -w "$OUT/aar/jna.jar")" \
-    "$(cygpath -w "$OUT/aar/ort.jar")"
+    "$(cygpath -w "$OUT/aar/sherpa.jar")" \
+    "$(cygpath -w "$OUT/aar/ort.jar")" \
+    "$(cygpath -w "$KOTLIN")"
 
 echo "[5/9] 校验 dex"
 "$BT/dexdump.exe" "$OUT/dex/classes.dex" 2>/dev/null | grep -q "Lcom/yisheng/sub/MainActivity;" \
     || { echo "!! dex 里没有 MainActivity，停止打包"; exit 1; }
 "$BT/dexdump.exe" "$OUT/dex/classes.dex" 2>/dev/null | grep -q "Lcom/yisheng/mt/Translator;" \
     || { echo "!! dex 里没有翻译器，停止打包"; exit 1; }
-echo "  MainActivity / Translator 均已在 dex 中"
+"$BT/dexdump.exe" "$OUT/dex/classes.dex" 2>/dev/null | grep -q "Lcom/k2fsa/sherpa/onnx/OnlineRecognizer;" \
+    || { echo "!! dex 里没有 sherpa OnlineRecognizer，停止打包"; exit 1; }
+echo "  MainActivity / Translator / sherpa OnlineRecognizer 均已在 dex 中"
 
 echo "[6/9] 组装 APK"
 python - "$OUT" <<'PY'
@@ -111,9 +135,8 @@ with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w") as zout:
         zout.writestr(zi, data)
     for local, arc in (
         (os.path.join(out, "dex", "classes.dex"), "classes.dex"),
-        (os.path.join(out, "aar", "libvosk.so"), "lib/arm64-v8a/libvosk.so"),
-        (os.path.join(out, "aar", "libjnidispatch.so"), "lib/arm64-v8a/libjnidispatch.so"),
         (os.path.join(out, "aar", "libonnxruntime.so"), "lib/arm64-v8a/libonnxruntime.so"),
+        (os.path.join(out, "aar", "libsherpa-onnx-jni.so"), "lib/arm64-v8a/libsherpa-onnx-jni.so"),
         (os.path.join(out, "aar", "libonnxruntime4j_jni.so"), "lib/arm64-v8a/libonnxruntime4j_jni.so"),
     ):
         zi = zipfile.ZipInfo(arc)

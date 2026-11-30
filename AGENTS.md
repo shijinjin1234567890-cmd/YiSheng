@@ -11,14 +11,15 @@
 
 | 环节 | 方案 | 关键文件 / 路径 |
 |---|---|---|
-| 英文识别 ASR | Vosk（Kaldi 小模型，英文） | `assets/model-en/`（打包进 APK） |
-| 机器翻译 MT | Marian NMT（en→zh），ONNX Runtime 推理 | `deps/mt/`、`deps/ort-java.jar`、`deps/ort.aar` |
+| 英文识别 ASR | sherpa-onnx Zipformer-en int8（1.98 起，从 Vosk 迁移） | `assets/sherpa/`（打包进 APK） |
+| 机器翻译 MT | Marian NMT（en→zh），ONNX Runtime 推理 | `assets/mt/`、`deps/ort-java.jar`、`deps/ort.aar` |
 | 断句 | 自研 `SentenceSplitter`（句法打分 + 完整性判据） | `src/com/yisheng/sub/SentenceSplitter.java` |
 | 悬浮字幕窗 | `WindowManager` + 前台服务（mediaProjection） | `src/com/yisheng/sub/SubtitleService.java` |
 | 构建 | **纯 JDK + Android SDK，不用 Gradle** | `build-sub.sh` |
 
-- 语音识别结果由 Vosk 以「碎片」形式输出（`setEndpointerDelays(3.0f, 0.35f, 3.0f)`），靠 `SentenceSplitter` 把碎片拼成完整句，再送翻译。
-- 翻译模型 `deps/mt/` 是 en→zh 的 Marian 模型（fp16 量化），用 ONNX Runtime 跑。
+- 语音识别由 sherpa-onnx 流式 Zipformer 输出，靠 `SentenceSplitter` 把片段拼成完整句，再送翻译。
+- 翻译模型 `assets/mt/` 是 en→zh 的 Marian 模型（fp16 量化），用 ONNX Runtime 跑。
+- **集成关键**：sherpa 用 static-link 版 AAR（ORT 1.28.2 静态链接进 sherpa 的 so），翻译用 1.19.2 完整 ORT，两者井水不犯河水，避免同名 `libonnxruntime.so` 符号版本冲突。
 
 ## 三、源码清单（src/com/yisheng/）
 
@@ -39,10 +40,10 @@
 
 ## 四、当前版本状态
 
-- **versionCode 17 / versionName 1.7**（`AndroidManifestSub.xml`），已发布。
-- 发布下载页：`https://yisheng-live-translator.app.workbuddy.host/?sharecode=XDROHQGLTH`
-- 产物：`yisheng-1.7.apk`（约 314 MB），SHA256 前 8 位 `8285490c`
-- 打包签名：`keystore.jks`（别名 `yisheng`，store/key 密码均为 `yisheng2024`）
+- **versionCode 27 / versionName 1.98**（`AndroidManifestSub.xml`）。
+- 发布下载页：`https://yisheng-subtitle.app.workbuddy.host/?sharecode=ZVMSDWZCZO`
+- 产物：`yisheng-1.98.apk`（约 336 MB），SHA256 前 8 位 `94e91803`
+- 打包签名：`keystore.jks`（别名 `yisheng`，store/key 密码均为 `yisheng2024`；**不进 git，见 README 的签名说明**）
 
 ## 五、构建（重要，务必先读）
 
@@ -52,11 +53,12 @@ bash build-sub.sh
 ```
 
 关键点（脚本已内置，不要改坏）：
-1. **纯 JDK + Android SDK 手打包**，不走 Gradle。SDK 在 `android-app/sdk`（build-tools 36.1.0 / android-34）；JDK 在 `D:\实训\Java`（脚本内 `JAVA_BIN` 写死）。
+1. **纯 JDK + Android SDK 手打包**，不走 Gradle。SDK 在 `android-app/sdk`（build-tools 36.1.0 / android-34），走 Git LFS；JDK 由脚本自动探测（优先 `JAVA_HOME` 环境变量，回退 `D:\实训\Java`）。
 2. **产物文件名带版本号**（`yisheng-<version>.apk`）——手机下载管理器会缓存同名文件，不带版本号会导致「已下载过」而不再更新。
-3. **编译失败必须让脚本停下**（`CLASS_COUNT < 4` 检查 + dex 里 grep 校验 `MainActivity`/`Translator`），**绝不要把编译错误吞掉**。
-4. `d8` 合并 Vosk + JNA + ONNX Runtime 的 class；`resources.arsc` 必须保持 STORED。
+3. **编译失败必须让脚本停下**（`CLASS_COUNT < 4` 检查 + dex 里 grep 校验 `MainActivity`/`Translator`/`OnlineRecognizer`），**绝不要把编译错误吞掉**。
+4. `d8` 合并 sherpa + kotlin-stdlib + ONNX Runtime 的 class；`resources.arsc` 必须保持 STORED。
 5. 版本号只改 `AndroidManifestSub.xml` 的 `versionCode`/`versionName`，脚本会自动读出来命名产物。
+6. **脚本路径已自动探测**（`APP_DIR` 取脚本所在目录、`JAVA_HOME` 优先读环境变量），协作者 clone 后无需改硬编码路径。
 
 ## 六、PC 回归模拟（sim/，先跑这里再发包）
 
