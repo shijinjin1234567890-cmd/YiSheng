@@ -53,9 +53,11 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class SubtitleService extends Service {
 
@@ -77,6 +79,9 @@ public class SubtitleService extends Service {
     private static final int CHUNK = 1600;           // 100ms
     private static final int IDLE_MS = 1600;         // 连续静音多久进入待机（不喂音频）
     private static final int PAUSE_FLUSH_MS = 900;   // 真停顿多久就把攒着的尾巴交出去
+    private static final long PARTIAL_TRANSLATION_MS = 1800;
+    private static final int PARTIAL_MIN_WORDS = 4;
+    private static final int PARTIAL_MAX_WORDS = 24;
     private static final long OPEN_MS = 6000;        // 半句话在这么久内等到了下半句，就合并成一行
     private static final long MERGE_MS = 5200;       // 短尾巴并入上一行的时间窗（要盖住「说完+停顿」）
     private static final int MERGE_MAX_WORDS = 7;    // 只有这么短的尾巴才值得并进去
@@ -116,6 +121,13 @@ public class SubtitleService extends Service {
     private int mOnlineFailCount;
     private final LinkedBlockingQueue<Job> mMtQueue = new LinkedBlockingQueue<Job>(3);
 
+    // 预览只保留最新请求，正式字幕始终优先。
+    private final AtomicReference<Job> mPendingPartial = new AtomicReference<Job>();
+    private volatile long mPartialGeneration;
+    private String mPreviousPartial = "";
+    private String mLastPartialRequest = "";
+    private long mLastPartialRequestAt;
+
     private final SentenceSplitter mSplitter = new SentenceSplitter();
 
     private final ModelInstaller.Progress mInstallProgress = new ModelInstaller.Progress() {
@@ -129,6 +141,7 @@ public class SubtitleService extends Service {
     private View mOverlay;
     private LinearLayout mScroll;
     private TextView mPartial;
+    private TextView mPartialZh;
     private TextView mBadge;
     private TextView mHint;
 
@@ -484,6 +497,7 @@ public class SubtitleService extends Service {
             if (quietMs >= IDLE_MS) {
                 flushRest(quietMs);
                 active = false;
+                clearPartial();
                 setBadge("待机中（安静）");
                 continue;
             }
@@ -514,6 +528,7 @@ public class SubtitleService extends Service {
                 String frag = r.getText();
                 // 端点后必须 reset，否则上下文串扰到下一句
                 mAsr.reset(mStream);
+                clearPartial();
                 if (frag != null && !frag.trim().isEmpty()) {
                     // 置信度过滤首轮关闭（Codex 复核：ysProbs 不是词级置信度，阈值不可沿用），
                     // 只靠 FILLER 拟声词过滤 + 底噪门控挡 BGM。归一成全小写喂断句器。
@@ -532,7 +547,7 @@ public class SubtitleService extends Service {
                 }
             } else if (++mPartialTick % 3 == 0) {
                 // 非端点时 getResult 返回当前 partial 文本（官方确认）
-                pushPartial(mAsr.getResult(mStream).getText());
+                pushPartial(mAsr.getResult(mStream).getText(), now);
             }
         }
         setBadge("已停止");
@@ -799,21 +814,29 @@ public class SubtitleService extends Service {
                 while (mRunning) {
                     Job job;
                     try {
-                        job = mMtQueue.poll(300, TimeUnit.MILLISECONDS);
+                        job = mMtQueue.poll();
+                        if (job == null) {
+                            job = mPendingPartial.getAndSet(null);
+                        }
+                        if (job == null) {
+                            job = mMtQueue.poll(150, TimeUnit.MILLISECONDS);
+                        }
                     } catch (InterruptedException e) {
                         break;
                     }
                     if (job == null) {
                         continue;
                     }
-                    Long currentVersion = mTextVersion.get(job.id);
+                    boolean partial = job.id == 0;
+                    Long currentVersion = partial ? Long.valueOf(mPartialGeneration) : mTextVersion.get(job.id);
                     if (currentVersion == null || currentVersion.longValue() != job.version) {
                         continue;
                     }
                     String zh;
                     long tMt = System.nanoTime();
                     try {
-                        zh = translateHybrid(t, job.text);
+                        // 临时字幕走本地模型，避免挤占正式字幕的在线额度。
+                        zh = partial ? t.translate(job.text) : translateHybrid(t, job.text);
                     } catch (Throwable e) {
                         zh = null;
                     }
@@ -822,7 +845,11 @@ public class SubtitleService extends Service {
                     mMtLatencyMs = System.currentTimeMillis() - job.queuedAt;
                     publishPerf();
                     if (zh != null && !zh.isEmpty()) {
-                        applyZh(job.id, job.version, zh);
+                        if (partial) {
+                            applyPartialZh(job.version, zh);
+                        } else {
+                            applyZh(job.id, job.version, zh);
+                        }
                     }
                 }
             }
@@ -885,26 +912,98 @@ public class SubtitleService extends Service {
         });
     }
 
-    /** 正在听的英文，只留尾巴，一提交就清空 */
-    private void pushPartial(String p) {
-        if (p == null || p.trim().isEmpty()) {
+    /** 实时英文和预览翻译都取自当前识别片段。 */
+    private void pushPartial(String raw, long now) {
+        String normalized = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        if (normalized.isEmpty()) {
             return;
         }
-        final String t = tail(p.trim());
-        if (t.isEmpty()) {
-            return;
-        }
-        long now = System.currentTimeMillis();
+        queuePartialTranslation(normalized, now);
+
         if (now - mLastUiAt < 150) {
             return;
         }
         mLastUiAt = now;
+        final String visible = tail(formatPartial(normalized));
         mHandler.post(new Runnable() {
             @Override
             public void run() {
                 if (mPartial != null) {
-                    // 前面加个标记：这行是「还在听」，不是一句没翻译的台词
-                    mPartial.setText("▸ " + t);
+                    mPartial.setText("▸ " + visible);
+                }
+            }
+        });
+    }
+
+    private static String formatPartial(String normalized) {
+        String formatted = forMt(normalized.replaceAll("\\bi\\b", "I"));
+        if (formatted.endsWith(".") && !normalized.endsWith(".")) {
+            return formatted.substring(0, formatted.length() - 1);
+        }
+        return formatted;
+    }
+
+    private void queuePartialTranslation(String text, long now) {
+        String previous = mPreviousPartial;
+        mPreviousPartial = text;
+        if (now - mLastPartialRequestAt < PARTIAL_TRANSLATION_MS) {
+            return;
+        }
+        String stable = stablePartial(previous, text);
+        if (wordCount(stable) < PARTIAL_MIN_WORDS || isFillerOnly(stable)
+                || stable.equals(mLastPartialRequest)) {
+            return;
+        }
+        mLastPartialRequest = stable;
+        mLastPartialRequestAt = now;
+        mPendingPartial.set(new Job(0, forMt(stable), mPartialGeneration));
+    }
+
+    /** 取两次识别一致的完整单词，末尾仍可能变化的单词先跳过。 */
+    private static String stablePartial(String previous, String current) {
+        int limit = Math.min(previous.length(), current.length());
+        int shared = 0;
+        while (shared < limit && previous.charAt(shared) == current.charAt(shared)) {
+            shared++;
+        }
+        int end = shared < current.length() && current.charAt(shared) == ' '
+                ? shared : current.lastIndexOf(' ', shared - 1);
+        if (end <= 0) {
+            return "";
+        }
+        int start = end;
+        for (int i = 0; i < PARTIAL_MAX_WORDS && start >= 0; i++) {
+            start = current.lastIndexOf(' ', start - 1);
+        }
+        return current.substring(start + 1, end);
+    }
+
+    private void applyPartialZh(final long generation, final String zh) {
+        mHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (mRunning && generation == mPartialGeneration && mPartialZh != null) {
+                    mPartialZh.setText(zh);
+                    mPartialZh.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+    }
+
+    private void clearPartial() {
+        mPartialGeneration++;
+        mPendingPartial.set(null);
+        mPreviousPartial = "";
+        mLastPartialRequest = "";
+        mLastPartialRequestAt = 0;
+        mHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (mPartial != null) {
+                    mPartial.setText("");
+                }
+                if (mPartialZh != null) {
+                    mPartialZh.setVisibility(View.GONE);
                 }
             }
         });
@@ -954,9 +1053,6 @@ public class SubtitleService extends Service {
         mItemById.put(id, item);
         mOrder.addLast(id);
 
-        if (mPartial != null) {
-            mPartial.setText("");
-        }
         scrollIn(item);
         watchPlaceholder(id);
         return id;
@@ -1138,6 +1234,15 @@ public class SubtitleService extends Service {
         mHint.setTextColor(Color.parseColor("#7C8FB0"));
         mHint.setTextSize(14);
         mScroll.addView(mHint);
+
+        mPartialZh = new TextView(this);
+        mPartialZh.setVisibility(View.GONE);
+        mPartialZh.setTextColor(Color.parseColor("#B9C9E0"));
+        mPartialZh.setTextSize(14);
+        mPartialZh.setMaxLines(2);
+        mPartialZh.setEllipsize(TextUtils.TruncateAt.END);
+        mPartialZh.setShadowLayer(dp(2), 0, dp(1), 0xCC000000);
+        root.addView(mPartialZh);
 
         mPartial = new TextView(this);
         mPartial.setText("");
@@ -1323,6 +1428,9 @@ public class SubtitleService extends Service {
         }
         if (mPartial != null) {
             mPartial.setTextSize(mLandscape ? 10 : 12);
+        }
+        if (mPartialZh != null) {
+            mPartialZh.setTextSize(mLandscape ? 11 : 14);
         }
         if (mBadge != null) {
             mBadge.setTextSize(mLandscape ? 8 : 9);
