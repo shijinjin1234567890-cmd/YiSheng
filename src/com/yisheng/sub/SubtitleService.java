@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -35,6 +36,7 @@ import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.k2fsa.sherpa.onnx.EndpointConfig;
@@ -133,8 +135,10 @@ public class SubtitleService extends Service {
     };
 
     private WindowManager mWindowManager;
-    private View mOverlay;
+    private LinearLayout mOverlay;
     private LinearLayout mScroll;
+    private ScrollView mLandscapeScroll;
+    private GradientDrawable mOverlayBackground;
     private TextView mPartial;
     private TextView mPartialZh;
     private TextView mBadge;
@@ -941,10 +945,7 @@ public class SubtitleService extends Service {
         TextView zhView = new TextView(this);
         zhView.setText(zh);
         zhView.setTextColor(Color.parseColor("#F5F9FF"));
-        zhView.setTextSize(mLandscape ? 13 : 16);
         zhView.setLineSpacing(dp(1), 1f);
-        zhView.setMaxLines(3);
-        zhView.setEllipsize(TextUtils.TruncateAt.END);
         // 底板透光了，字得自己带一圈投影，压在亮画面上也不会糊
         zhView.setShadowLayer(dp(3), 0, dp(1), 0xE6000000);
         item.addView(zhView);
@@ -952,9 +953,6 @@ public class SubtitleService extends Service {
         TextView enView = new TextView(this);
         enView.setText(en);
         enView.setTextColor(Color.parseColor("#8AA2C8"));
-        enView.setTextSize(mLandscape ? 9 : 11);
-        enView.setMaxLines(1);
-        enView.setEllipsize(TextUtils.TruncateAt.END);
         enView.setPadding(0, dp(2), 0, 0);
         enView.setShadowLayer(dp(2), 0, dp(1), 0xCC000000);
         item.addView(enView);
@@ -964,6 +962,7 @@ public class SubtitleService extends Service {
         mEnById.put(id, enView);
         mItemById.put(id, item);
         mOrder.addLast(id);
+        applyEntryStyle(id, true);
 
         scrollIn(item);
         watchPlaceholder(id);
@@ -991,14 +990,23 @@ public class SubtitleService extends Service {
             mScroll.removeView(mHint);
             mHint = null;
         }
-        setViewportHeight(viewportHeight());
+        if (!mLandscape) {
+            setViewportHeight(dp(124));
+        }
         mScroll.addView(item);
+        pruneLater();
+        if (mLandscape) {
+            return;
+        }
         mScroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
                 ViewTreeObserver vto = mScroll.getViewTreeObserver();
                 if (vto.isAlive()) {
                     vto.removeOnPreDrawListener(this);
+                }
+                if (mLandscape) {
+                    return true;
                 }
                 int h = item.getHeight();
                 if (h <= 0) {
@@ -1026,10 +1034,9 @@ public class SubtitleService extends Service {
                 return true;
             }
         });
-        pruneLater();
     }
 
-    /** 顶部那些早就被裁出可视区的行定期清掉，避免 View 越堆越多 */
+    /** 保留最近四条，避免字幕 View 越堆越多 */
     private void pruneLater() {
         mScroll.postDelayed(new Runnable() {
             @Override
@@ -1041,6 +1048,10 @@ public class SubtitleService extends Service {
                     mTextVersion.remove(old);
                     mEnById.remove(old);
                     if (v != null) {
+                        if (mLandscapeScroll != null && mLandscapeScroll.canScrollVertically(1)) {
+                            // 用户在回看历史时，抵消移除顶部旧字幕造成的位置跳动。
+                            mLandscapeScroll.scrollBy(0, -v.getHeight());
+                        }
                         mScroll.removeView(v);
                     }
                 }
@@ -1069,6 +1080,19 @@ public class SubtitleService extends Service {
         if (zh instanceof TextView) {
             ((TextView) zh).setMaxLines(1);
         }
+    }
+
+    private void applyEntryStyle(long id, boolean latest) {
+        boolean compact = !mLandscape && !latest;
+        TextView zh = mZhById.get(id);
+        TextView en = mEnById.get(id);
+        zh.setTextSize(mLandscape ? 13 : 16);
+        en.setTextSize(mLandscape ? 9 : 11);
+        zh.setMaxLines(mLandscape ? Integer.MAX_VALUE : (compact ? 1 : 3));
+        en.setMaxLines(mLandscape ? Integer.MAX_VALUE : 1);
+        zh.setEllipsize(mLandscape ? null : TextUtils.TruncateAt.END);
+        en.setEllipsize(mLandscape ? null : TextUtils.TruncateAt.END);
+        en.setVisibility(compact ? View.GONE : View.VISIBLE);
     }
 
     private String mStatusBase = "";
@@ -1116,11 +1140,11 @@ public class SubtitleService extends Service {
         root.setOrientation(LinearLayout.VERTICAL);
         // 底板不能再是整块实心黑：从底边（最新一句所在处）的半透明，往上渐变到全透明，
         // 旧句子自然淡出，画面只被压住一小条，不会被一整块黑框糊住。
-        GradientDrawable bg = new GradientDrawable(
+        mOverlayBackground = new GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
                 new int[]{0x590B1220, 0x3D0B1220, 0x1F0B1220, 0x000B1220});
-        bg.setCornerRadius(dp(14));
-        root.setBackground(bg);
+        mOverlayBackground.setCornerRadius(dp(14));
+        root.setBackground(mOverlayBackground);
         root.setPadding(dp(12), dp(9), dp(12), dp(7));
 
         // 滚动区：底边对齐，新的往上顶、旧的滑出上边缘。
@@ -1130,7 +1154,7 @@ public class SubtitleService extends Service {
         mScroll.setGravity(Gravity.BOTTOM);
         mScroll.setClipChildren(true);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, viewportEmptyHeight());
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
         root.addView(mScroll, slp);
 
         mHint = new TextView(this);
@@ -1177,7 +1201,7 @@ public class SubtitleService extends Service {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.BOTTOM;
-        lp.y = baseY();
+        lp.y = defaultY();
         lp.horizontalMargin = mLandscape ? 0.08f : 0.03f;
 
         root.setOnTouchListener(new View.OnTouchListener() {
@@ -1213,7 +1237,7 @@ public class SubtitleService extends Service {
                                     longPress = null;
                                 }
                             }
-                            p.y = Math.max(0, startY + dy);
+                            p.y = clampY(startY + dy);
                             try {
                                 mWindowManager.updateViewLayout(v, p);
                             } catch (Exception ignored) {
@@ -1229,7 +1253,7 @@ public class SubtitleService extends Service {
                         }
                         if (dragging) {
                             // 记住用户拖出来的偏移，转屏时按同样的偏移还原
-                            mUserDy = p.y - baseY();
+                            mUserDy = p.y - defaultY();
                         }
                         return true;
                     default:
@@ -1253,19 +1277,20 @@ public class SubtitleService extends Service {
 
     // ===== 横竖屏适配 =====
 
-    /** 视口有字幕时的目标高度：正好放下「一条完整 + 上一条一行」 */
-    private int viewportHeight() {
-        return mLandscape ? dp(96) : dp(124);
-    }
-
-    /** 还没有字幕时只要一条的高度，框子别一开始就占一大块屏幕 */
-    private int viewportEmptyHeight() {
-        return mLandscape ? dp(40) : dp(46);
-    }
-
     /** 字幕条离屏幕底边的高度 */
-    private int baseY() {
-        return mLandscape ? dp(20) + mUserDy : dp(150) + mUserDy;
+    private int defaultY() {
+        return dp(mLandscape ? 20 : 150);
+    }
+
+    private int clampY(int y) {
+        // 横屏预留一半屏幕给字幕窗及系统栏，避免继承竖屏拖动偏移后被裁切。
+        return Math.max(0, mLandscape ? Math.min(y, displaySize().y / 2) : y);
+    }
+
+    private Point displaySize() {
+        Point size = new Point();
+        mWindowManager.getDefaultDisplay().getSize(size);
+        return size;
     }
 
     private void watchRotation() {
@@ -1303,32 +1328,75 @@ public class SubtitleService extends Service {
             return;
         }
         mLandscape = land;
+        updateSubtitleViewport();
         applySizes();
         applyLayoutParams();
     }
 
     /**
-     * 这里必须看屏幕本身的旋转角度，不能看 getResources().getConfiguration()——
+     * 这里必须看屏幕本身的尺寸，不能只看 getResources().getConfiguration()——
      * 后台服务没有 Activity，进程的 Configuration 在转屏时不一定跟着更新，会一直返回竖屏。
      */
     private boolean isLandscapeNow() {
         try {
-            int r = mWindowManager.getDefaultDisplay().getRotation();
-            return r == android.view.Surface.ROTATION_90 || r == android.view.Surface.ROTATION_270;
+            Point size = displaySize();
+            return size.x > size.y;
         } catch (Throwable t) {
             return getResources().getConfiguration().orientation
                     == Configuration.ORIENTATION_LANDSCAPE;
         }
     }
 
-    private void applySizes() {
-        int zh = mLandscape ? 13 : 16;
-        int en = mLandscape ? 9 : 11;
-        for (TextView v : mZhById.values()) {
-            v.setTextSize(zh);
+    private void updateSubtitleViewport() {
+        if (mLandscape && mLandscapeScroll == null) {
+            mOverlay.removeView(mScroll);
+            mLandscapeScroll = new ScrollView(this) {
+                private int previousViewportHeight;
+
+                @Override
+                protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                    int limit = Math.min(dp(128), Math.max(1, displaySize().y / 3));
+                    if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+                        limit = Math.min(limit, MeasureSpec.getSize(heightMeasureSpec));
+                    }
+                    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+                }
+
+                @Override
+                protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                    boolean followLatest = previousViewportHeight == 0
+                            || getScrollY() + previousViewportHeight >= mScroll.getBottom();
+                    super.onLayout(changed, left, top, right, bottom);
+                    previousViewportHeight = getHeight();
+                    if (followLatest) {
+                        scrollTo(0, mScroll.getBottom() - getHeight());
+                    }
+                }
+            };
+            mLandscapeScroll.addView(mScroll, new ScrollView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            mOverlay.addView(mLandscapeScroll, 0, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else if (!mLandscape && mLandscapeScroll != null) {
+            mLandscapeScroll.removeView(mScroll);
+            mOverlay.removeView(mLandscapeScroll);
+            mLandscapeScroll = null;
+            mOverlay.addView(mScroll, 0, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, mHint == null ? dp(124) : dp(46)));
         }
-        for (TextView v : mEnById.values()) {
-            v.setTextSize(en);
+        mOverlayBackground.setColors(mLandscape
+                ? new int[]{0xDC0B1220, 0xB80B1220}
+                : new int[]{0x590B1220, 0x3D0B1220, 0x1F0B1220, 0x000B1220});
+    }
+
+    private void applySizes() {
+        Long latest = mOrder.peekLast();
+        for (Long id : mOrder) {
+            applyEntryStyle(id, id.equals(latest));
+            View item = mItemById.get(id);
+            item.animate().cancel();
+            item.setTranslationY(0f);
+            item.setAlpha(1f);
         }
         if (mPartial != null) {
             mPartial.setTextSize(mLandscape ? 10 : 12);
@@ -1338,12 +1406,12 @@ public class SubtitleService extends Service {
         }
         if (mBadge != null) {
             mBadge.setTextSize(mLandscape ? 8 : 9);
+            mBadge.setMaxLines(mLandscape ? 1 : Integer.MAX_VALUE);
+            mBadge.setEllipsize(mLandscape ? TextUtils.TruncateAt.END : null);
         }
         if (mHint != null) {
             mHint.setTextSize(mLandscape ? 11 : 14);
         }
-        setViewportHeight(mHint == null && mScroll != null && mScroll.getChildCount() > 0
-                ? viewportHeight() : viewportEmptyHeight());
     }
 
     private void setViewportHeight(int h) {
@@ -1371,7 +1439,7 @@ public class SubtitleService extends Service {
         if (p == null) {
             return;
         }
-        p.y = baseY();
+        p.y = clampY(defaultY() + mUserDy);
         p.horizontalMargin = mLandscape ? 0.08f : 0.03f;
         try {
             mWindowManager.updateViewLayout(mOverlay, p);
