@@ -78,21 +78,16 @@ public class SubtitleService extends Service {
     private static final int SAMPLE_RATE = 16000;
     private static final int CHUNK = 1600;           // 100ms
     private static final int IDLE_MS = 1600;         // 连续静音多久进入待机（不喂音频）
-    private static final int PAUSE_FLUSH_MS = 900;   // 真停顿多久就把攒着的尾巴交出去
-    private static final long PARTIAL_TRANSLATION_MS = 1800;
-    private static final int PARTIAL_MIN_WORDS = 4;
+    private static final int PAUSE_FLUSH_MS = SentenceSplitter.HOLD_QUIET_MS;   // 真停顿多久就把攒着的尾巴交出去
+    private static final long PARTIAL_TRANSLATION_MS = 1200;
+    private static final int PARTIAL_MIN_WORDS = 3;
     private static final int PARTIAL_MAX_WORDS = 24;
-    private static final long OPEN_MS = 6000;        // 半句话在这么久内等到了下半句，就合并成一行
-    private static final long MERGE_MS = 5200;       // 短尾巴并入上一行的时间窗（要盖住「说完+停顿」）
-    private static final int MERGE_MAX_WORDS = 7;    // 只有这么短的尾巴才值得并进去
-    private static final int MERGE_CAP = 24;         // 并完不超过这么多词，否则放它当新的一行
-
     // sherpa 端点检测起测参数（非官方默认，需真机扫描调优）。
-    // rule1：纯 2.4s 静音收尾；rule2：已解码文本后 1.2s 静音收尾；
-    // rule3：语音累计超 20s 后，0.4s 静音即可切出（防止长句被 1.2s 拖太久）。
+    // rule1：纯 1.5s 静音收尾；rule2：已解码文本后 0.6s 静音收尾；
+    // rule3：语音累计超 20s 后，0.4s 静音即可切出（防止长句被 0.6s 拖太久）。
     // 让 Zipformer 自己切到更自然的句界，减少碎片；SentenceSplitter 再按句法重拼。
-    private static final float EP_RULE1_SIL = 2.4f;
-    private static final float EP_RULE2_SIL = 1.2f;
+    private static final float EP_RULE1_SIL = 1.5f;
+    private static final float EP_RULE2_SIL = 0.6f;
     private static final float EP_RULE3_SIL = 0.4f;
     private static final float EP_RULE3_LEN = 20.0f;
 
@@ -152,14 +147,6 @@ public class SubtitleService extends Service {
 
     // 每条字幕一个自增 id，翻译回来时按 id 精确填回那一行，绝不串行
     private long mSeq;
-    // 「还开着的一行」：这句语法上没说完，后面接着说的内容并到这一行里
-    private long mOpenId;
-    private long mOpenAt;
-    private String mOpenText;
-    // 刚上屏的那一行：短尾巴（"in paris next spring"）如果明显是接着它说的，并进去
-    private long mLastId;
-    private long mLastAt;
-    private String mLastText;
     private final HashMap<Long, TextView> mZhById = new HashMap<Long, TextView>();
     private final HashMap<Long, TextView> mEnById = new HashMap<Long, TextView>();
     private final HashMap<Long, View> mItemById = new HashMap<Long, View>();
@@ -429,7 +416,6 @@ public class SubtitleService extends Service {
         float noiseFloor = 120f;
         int quietMs = 0;
         boolean active = false;
-        long lastFinalAt = 0;
 
         while (mRunning) {
             int n;
@@ -488,10 +474,8 @@ public class SubtitleService extends Service {
                 continue;
             }
 
-            // 说话人真的停下来了 —— 这是最可靠的句子边界，比任何计时器都准。
-            // 但要等识别器先把这一段吐出来（lastFinalAt 刚更新过），否则会把半句当成整句。
-            if (quietMs >= PAUSE_FLUSH_MS && !mSplitter.isEmpty()
-                    && (now - lastFinalAt <= 500 || quietMs >= 1500)) {
+            // 达到停顿阈值即结束当前字幕，避免下一位说话人的短句并回上一行。
+            if (quietMs >= PAUSE_FLUSH_MS && !mSplitter.isEmpty()) {
                 flushRest(quietMs);
             }
             if (quietMs >= IDLE_MS) {
@@ -523,7 +507,6 @@ public class SubtitleService extends Service {
             }
 
             if (mAsr.isEndpoint(mStream)) {
-                lastFinalAt = now;
                 OnlineRecognizerResult r = mAsr.getResult(mStream);
                 String frag = r.getText();
                 // 端点后必须 reset，否则上下文串扰到下一句
@@ -558,7 +541,7 @@ public class SubtitleService extends Service {
         String s;
         while ((s = mSplitter.pollReady()) != null) {
             // 结构断点：这是「一句话说完了」的地方，不要跟上一行合并
-            commitSentence(s, true);
+            commitSentence(s);
         }
     }
 
@@ -566,8 +549,8 @@ public class SubtitleService extends Service {
     private void flushRest(int quietMs) {
         String s = mSplitter.takeRest(quietMs);
         if (s != null && !s.trim().isEmpty()) {
-            // 停顿交出来的尾巴：可能只是没说完，允许后面接着并进来
-            commitSentence(s, false);
+            // 明显停顿形成独立字幕边界
+            commitSentence(s);
         }
     }
 
@@ -645,72 +628,19 @@ public class SubtitleService extends Service {
     }
 
     /** 交出一句完整的话：立刻上屏英文，中文等翻译回来按 id 填进同一行 */
-    private void commitSentence(String raw, boolean structural) {
+    private void commitSentence(String raw) {
         final String text = forMt(raw);
         if (text.isEmpty()) {
             return;
         }
-        final boolean fromCut = structural;
         mHandler.post(new Runnable() {
             @Override
             public void run() {
                 if (mScroll == null) {
                     return;
                 }
-                long now = System.currentTimeMillis();
-                // 两种「并回上一行」的情况：
-                //   ① 上一条其实没说完（我们压不住、先放出来了）→ 接成一句重新翻译；
-                //   ② 这一条是个短尾巴（"in paris next spring" / "before the end of this week"），
-                //      开头是 of / in / that / but 这种明显接话的词。
-                // 断句器主动切出来的整句（fromCut）不参与，否则会把两句独立的话粘一起。
-                long target = 0;
-                String base = null;
-                if (!fromCut) {
-                    if (mOpenId != 0 && mOpenText != null && now - mOpenAt < OPEN_MS
-                            && mEnById.containsKey(mOpenId)) {
-                        target = mOpenId;
-                        base = mOpenText;
-                    } else if (mLastId != 0 && mLastText != null && now - mLastAt <= MERGE_MS
-                            && wordCount(text) <= MERGE_MAX_WORDS
-                            && wordCount(mLastText) + wordCount(text) <= MERGE_CAP
-                            && startsContinuation(text) && mEnById.containsKey(mLastId)) {
-                        target = mLastId;
-                        base = mLastText;
-                    }
-                }
-                if (target != 0) {
-                    String merged = stripTail(base) + " " + text;
-                    if (wordCount(merged) <= 32) {
-                        applyEntry(target, merged);
-                        enqueueMt(target, merged);
-                        mLastId = target;
-                        mLastText = merged;
-                        mLastAt = now;
-                        if (SentenceSplitter.isComplete(merged)) {
-                            mOpenId = 0;
-                            mOpenText = null;
-                        } else {
-                            mOpenId = target;
-                            mOpenText = merged;
-                            mOpenAt = now;
-                        }
-                        return;
-                    }
-                }
                 long id = newEntry(text, mMt != null ? "···" : "");
                 enqueueMt(id, text);
-                mLastId = id;
-                mLastText = text;
-                mLastAt = now;
-                if (fromCut || SentenceSplitter.isComplete(text)) {
-                    mOpenId = 0;
-                    mOpenText = null;
-                } else {
-                    // 记下来：下一段如果还是接着它说的，就合并
-                    mOpenId = id;
-                    mOpenText = text;
-                    mOpenAt = now;
-                }
             }
         });
     }
@@ -736,24 +666,6 @@ public class SubtitleService extends Service {
         TextView v = mZhById.get(id);
         if (v != null && "···".contentEquals(v.getText())) {
             v.setText("");
-        }
-    }
-
-    /** 把某一行原地换成新的英文，中文回到占位，等重新翻译 */
-    private void applyEntry(long id, String en) {
-        TextView zh = mZhById.get(id);
-        TextView enView = mEnById.get(id);
-        if (enView != null) {
-            enView.setText(en);
-        }
-        if (zh != null) {
-            zh.setText("···");
-        }
-        View item = mItemById.get(id);
-        if (item != null) {
-            item.animate().cancel();
-            item.setAlpha(1f);
-            item.setTranslationY(0f);
         }
     }
 
@@ -1128,14 +1040,6 @@ public class SubtitleService extends Service {
                     mZhById.remove(old);
                     mTextVersion.remove(old);
                     mEnById.remove(old);
-                    if (old == mOpenId) {
-                        mOpenId = 0;
-                        mOpenText = null;
-                    }
-                    if (old == mLastId) {
-                        mLastId = 0;
-                        mLastText = null;
-                    }
                     if (v != null) {
                         mScroll.removeView(v);
                     }

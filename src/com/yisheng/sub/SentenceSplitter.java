@@ -26,11 +26,11 @@ import java.util.Set;
  */
 final class SentenceSplitter {
 
-    private static final int MIN_EMIT = 4;     // 少于 4 词不单独上屏（"wow" 这种等停顿再说）
-    private static final int COMFY_EMIT = 6;   // 到 6 词就算完整也不等了，先给用户看
+    private static final int MIN_EMIT = 3;     // 少于 3 词不单独上屏（"wow" 这种等停顿再说）
+    private static final int COMFY_EMIT = 4;   // 到 4 词就算完整也不等了，先给用户看
     private static final int HARD_WORDS = 20;  // 一段话攒到 20 词还不成句，只能硬切
-    private static final int HOLD_WORDS = 28;  // 压到 28 词，说什么也得交
-    private static final int HOLD_QUIET_MS = 1400;
+    private static final int HOLD_WORDS = 18;  // 压到 18 词，说什么也得交
+    static final int HOLD_QUIET_MS = 800;
     private static final int MAX_SENTENCE = 220;
 
     /** 新分句开头的强信号词 */
@@ -257,7 +257,7 @@ final class SentenceSplitter {
         //    先把前缀放出去，别让它拖着后面那句一起变成一坨。
         for (int k = 0; k + 1 < mFrags.size(); k++) {
             int w = wordsUpTo(k + 1);
-            if (w < 4 || w > HARD_WORDS) {
+            if (w < MIN_EMIT || w > HARD_WORDS) {
                 continue;
             }
             String nxt = mFrags.get(k + 1)[0];
@@ -267,7 +267,7 @@ final class SentenceSplitter {
         }
 
         // 3) 实在太长还成不了句，只能硬切一刀兜底
-        if (total >= HARD_WORDS) {
+        if (total >= HOLD_WORDS) {
             return cutInternal();
         }
         return null;
