@@ -116,6 +116,7 @@ public class SubtitleService extends Service {
     private volatile com.yisheng.mt.OnlineTranslator mOnline;
     private volatile long mOnlineRetryAt;      // 熔断：此时间点前不再尝试在线
     private int mOnlineFailCount;
+    private volatile String mTranslationMode = "";
     private final LinkedBlockingQueue<Job> mMtQueue = new LinkedBlockingQueue<Job>(3);
 
     // 预览只保留最新请求，正式字幕始终优先。
@@ -699,7 +700,7 @@ public class SubtitleService extends Service {
                 initOnline();
                 try {
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
-                    setBadge(mOnline != null ? "在线翻译就绪，加载离线兜底…" : "准备翻译模型（首次约 10 秒）…");
+                    setBadge("准备翻译模型（首次约 10 秒）…");
                     File dir = ModelInstaller.ensure(SubtitleService.this, "mt", "mt",
                             new ModelInstaller.Progress() {
                                 @Override
@@ -711,7 +712,8 @@ public class SubtitleService extends Service {
                     int th = Math.min(4, Runtime.getRuntime().availableProcessors());
                     t = new com.yisheng.mt.Translator(dir, th, 2);
                     mMt = t;
-                    setBadge(mOnline != null ? "正在听…（在线翻译）" : "正在听…（离线翻译）");
+                    mTranslationMode = mOnline == null ? "离线翻译" : "在线翻译待验证";
+                    setBadge("正在听…");
                 } catch (Throwable e) {
                     Log.e(TAG, "翻译模型加载失败", e);
                     CrashGuard.save(SubtitleService.this, "loadTranslator", e);
@@ -762,7 +764,7 @@ public class SubtitleService extends Service {
                     publishPerf();
                     if (zh != null && !zh.isEmpty()) {
                         if (partial) {
-                            applyPartialZh(job.version, zh);
+                            applyPartialZh(job.version, Text.cleanChinesePreview(zh));
                         } else {
                             applyZh(job.id, job.version, zh);
                         }
@@ -800,9 +802,11 @@ public class SubtitleService extends Service {
             String zh = on.translate(text);
             if (zh != null && !zh.isEmpty()) {
                 mOnlineFailCount = 0;
+                setTranslationMode("在线翻译");
                 return zh;
             }
             if (on.wasLocallyRateLimited()) {
+                setTranslationMode("在线限速，使用离线翻译");
                 return local != null ? local.translate(text) : null;
             }
             mOnlineFailCount++;
@@ -811,7 +815,15 @@ public class SubtitleService extends Service {
                 mOnlineFailCount = 0;
             }
         }
+        setTranslationMode(on == null ? "离线翻译" : "在线不可用，使用离线翻译");
         return local != null ? local.translate(text) : null;
+    }
+
+    private void setTranslationMode(String mode) {
+        if (!mode.equals(mTranslationMode)) {
+            mTranslationMode = mode;
+            renderBadge();
+        }
     }
 
     private void applyZh(final long id, final long version, final String zh) {
@@ -846,6 +858,7 @@ public class SubtitleService extends Service {
             public void run() {
                 if (mPartial != null) {
                     mPartial.setText("▸ " + visible);
+                    mPartial.setVisibility(View.VISIBLE);
                 }
             }
         });
@@ -872,7 +885,7 @@ public class SubtitleService extends Service {
         }
         mLastPartialRequest = stable;
         mLastPartialRequestAt = now;
-        mPendingPartial.set(new Job(0, forMt(stable), mPartialGeneration));
+        mPendingPartial.set(new Job(0, forMt(stable), ++mPartialGeneration));
     }
 
     /** 取两次识别一致的完整单词，末尾仍可能变化的单词先跳过。 */
@@ -899,8 +912,10 @@ public class SubtitleService extends Service {
             @Override
             public void run() {
                 if (mRunning && generation == mPartialGeneration && mPartialZh != null) {
-                    mPartialZh.setText(zh);
-                    mPartialZh.setVisibility(View.VISIBLE);
+                    if (!zh.contentEquals(mPartialZh.getText())) {
+                        mPartialZh.setText(zh);
+                    }
+                    mPartialZh.setVisibility(zh.isEmpty() ? View.GONE : View.VISIBLE);
                 }
             }
         });
@@ -917,8 +932,10 @@ public class SubtitleService extends Service {
             public void run() {
                 if (mPartial != null) {
                     mPartial.setText("");
+                    mPartial.setVisibility(View.GONE);
                 }
                 if (mPartialZh != null) {
+                    mPartialZh.setText("");
                     mPartialZh.setVisibility(View.GONE);
                 }
             }
@@ -1095,7 +1112,7 @@ public class SubtitleService extends Service {
         en.setVisibility(compact ? View.GONE : View.VISIBLE);
     }
 
-    private String mStatusBase = "";
+    private volatile String mStatusBase = "";
     private volatile String mPerfNote = "";
 
     private void setBadge(final String text) {
@@ -1114,12 +1131,18 @@ public class SubtitleService extends Service {
     }
 
     private void renderBadge() {
-        final String full = mPerfNote.isEmpty() ? mStatusBase : mStatusBase + " · " + mPerfNote;
         mHandler.post(new Runnable() {
             @Override
             public void run() {
                 if (mBadge != null) {
-                    mBadge.setText(full);
+                    String visible = mStatusBase;
+                    if (!mTranslationMode.isEmpty()) {
+                        visible += " · " + mTranslationMode;
+                    }
+                    if (!mLandscape && !mPerfNote.isEmpty()) {
+                        visible += " · " + mPerfNote;
+                    }
+                    mBadge.setText(visible);
                 }
             }
         });
@@ -1174,6 +1197,7 @@ public class SubtitleService extends Service {
 
         mPartial = new TextView(this);
         mPartial.setText("");
+        mPartial.setVisibility(View.GONE);
         mPartial.setTextColor(Color.parseColor("#5A719A"));
         mPartial.setTextSize(12);
         mPartial.setMaxLines(1);
@@ -1355,7 +1379,7 @@ public class SubtitleService extends Service {
 
                 @Override
                 protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                    int limit = Math.min(dp(128), Math.max(1, displaySize().y / 3));
+                    int limit = Math.min(dp(100), Math.max(1, displaySize().y / 4));
                     if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
                         limit = Math.min(limit, MeasureSpec.getSize(heightMeasureSpec));
                     }
@@ -1386,10 +1410,12 @@ public class SubtitleService extends Service {
         }
         mOverlayBackground.setColors(mLandscape
                 ? new int[]{0xDC0B1220, 0xB80B1220}
-                : new int[]{0x590B1220, 0x3D0B1220, 0x1F0B1220, 0x000B1220});
+                : new int[]{0xD00B1220, 0xB80B1220});
     }
 
     private void applySizes() {
+        mOverlay.setPadding(dp(12), dp(mLandscape ? 4 : 9), dp(12), dp(mLandscape ? 3 : 7));
+        renderBadge();
         Long latest = mOrder.peekLast();
         for (Long id : mOrder) {
             applyEntryStyle(id, id.equals(latest));
@@ -1403,9 +1429,11 @@ public class SubtitleService extends Service {
         }
         if (mPartialZh != null) {
             mPartialZh.setTextSize(mLandscape ? 11 : 14);
+            mPartialZh.setMaxLines(mLandscape ? 1 : 2);
         }
         if (mBadge != null) {
             mBadge.setTextSize(mLandscape ? 8 : 9);
+            mBadge.setPadding(0, dp(mLandscape ? 2 : 5), 0, 0);
             mBadge.setMaxLines(mLandscape ? 1 : Integer.MAX_VALUE);
             mBadge.setEllipsize(mLandscape ? TextUtils.TruncateAt.END : null);
         }

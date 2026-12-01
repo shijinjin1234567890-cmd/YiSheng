@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,6 +22,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import com.yisheng.mt.OnlineTranslator;
 
 public class MainActivity extends Activity {
 
@@ -233,6 +236,7 @@ public class MainActivity extends Activity {
         mSecret.setHintTextColor(Color.parseColor("#4E6284"));
         mSecret.setTextSize(14);
         mSecret.setSingleLine(true);
+        mSecret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         mSecret.setBackgroundColor(Color.parseColor("#0A1322"));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
@@ -265,16 +269,38 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 String id = mAppId.getText().toString().trim();
                 String sec = mSecret.getText().toString().trim();
-                getSharedPreferences("mt", MODE_PRIVATE).edit()
-                        .putString("baidu_appid", id)
-                        .putString("baidu_secret", sec)
-                        .putBoolean("baidu_advanced", mAdvanced.isChecked())
-                        .apply();
-                Toast.makeText(MainActivity.this,
-                        TextUtils.isEmpty(id) || TextUtils.isEmpty(sec)
-                                ? "已保存，将使用本地离线翻译"
-                                : "已保存，重新开始后生效（在线翻译）",
-                        Toast.LENGTH_LONG).show();
+                boolean advanced = mAdvanced.isChecked();
+                if (id.isEmpty() && sec.isEmpty()) {
+                    saveTranslationSettings(id, sec, advanced, "已保存，重新开始后使用离线翻译");
+                    return;
+                }
+                if (id.isEmpty() || sec.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "请填写完整的 APP ID 和密钥", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                save.setEnabled(false);
+                save.setText("正在验证…");
+                new Thread(() -> {
+                    String result = new OnlineTranslator(id, sec, 3000).translate("Hello");
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing()) {
+                            return;
+                        }
+                        save.setEnabled(true);
+                        save.setText("保存翻译设置");
+                        if (!id.equals(mAppId.getText().toString().trim())
+                                || !sec.equals(mSecret.getText().toString().trim())
+                                || advanced != mAdvanced.isChecked()) {
+                            Toast.makeText(MainActivity.this, "设置已修改，请重新验证", Toast.LENGTH_LONG).show();
+                        } else if (result == null || result.isEmpty()) {
+                            Toast.makeText(MainActivity.this,
+                                    "在线翻译验证失败，请检查 APP ID、密钥、服务状态和网络",
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            saveTranslationSettings(id, sec, advanced, "验证通过，重新开始后使用在线翻译");
+                        }
+                    });
+                }, "validate-translation").start();
             }
         });
 
@@ -289,6 +315,15 @@ public class MainActivity extends Activity {
         lp.bottomMargin = dp(10);
         card.setLayoutParams(lp);
         return card;
+    }
+
+    private void saveTranslationSettings(String id, String secret, boolean advanced, String message) {
+        getSharedPreferences("mt", MODE_PRIVATE).edit()
+                .putString("baidu_appid", id)
+                .putString("baidu_secret", secret)
+                .putBoolean("baidu_advanced", advanced)
+                .apply();
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     private LinearLayout buildCard(String label, String body) {
