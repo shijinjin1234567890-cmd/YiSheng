@@ -5,6 +5,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
@@ -20,6 +25,12 @@ public final class Translator {
     private static final int EOS = 0;
     private static final int UNK = 1;
     private static final int BOS = 65000;
+    private static final int MAX_SOURCE_TOKENS = 96;
+    // 只处理整条都是相同短句的输出。有标点时两遍算重复，无标点时至少三遍。
+    private static final Pattern REPEATED_SENTENCE =
+            Pattern.compile("^([\\p{IsHan}]{2,16}[。！？!?])(?:\\s*\\1)+$");
+    private static final Pattern REPEATED_PHRASE =
+            Pattern.compile("^([\\p{IsHan}]{2,12}?)\\1{2,}([。！？!?]?)$");
 
     private final OrtEnvironment env;
     private final OrtSession enc;
@@ -62,9 +73,59 @@ public final class Translator {
         if (ids.length == 0) {
             return "";
         }
-        if (ids.length > 96) {
-            ids = java.util.Arrays.copyOf(ids, 96);
+        String out = ids.length <= MAX_SOURCE_TOKENS ? translateTokens(ids) : translateLong(ids);
+        if (out == null || out.isEmpty()) return null;
+        out = cleanRepetition(src, out);
+        cache.put(src, out);
+        return out;
+    }
+
+    private String translateLong(int[] ids) {
+        StringBuilder translated = new StringBuilder();
+        for (int start = 0; start < ids.length;) {
+            // 每段给 48 步解码留出余量，优先在完整句末切开。
+            int limit = Math.min(start + maxTokens, ids.length);
+            int end = limit;
+            for (int i = start + 1; i <= limit; i++) {
+                if (i < ids.length && !tok.piece(ids[i]).startsWith("▁")) continue;
+                end = i;
+                String last = tok.piece(ids[i - 1]);
+                if (last.equals(".") || last.equals("!") || last.equals("?")) break;
+            }
+            String part = translateTokens(java.util.Arrays.copyOfRange(ids, start, end));
+            if (part == null || part.isEmpty()) return null;
+            translated.append(part);
+            if (end < ids.length) {
+                String last = tok.piece(ids[end - 1]);
+                char tail = part.charAt(part.length() - 1);
+                if (Character.isLetterOrDigit(tail)) {
+                    if (last.equals(".")) translated.append('。');
+                    else if (last.equals("?")) translated.append('？');
+                    else if (last.equals("!")) translated.append('！');
+                    else translated.append(' ');
+                }
+            }
+            start = end;
         }
+        return translated.toString();
+    }
+
+    static String cleanRepetition(String source, String zh) {
+        Matcher sentence = REPEATED_SENTENCE.matcher(zh);
+        Matcher phrase = REPEATED_PHRASE.matcher(zh);
+        boolean punctuated = sentence.matches();
+        if (!punctuated && !phrase.matches()) return zh;
+        // 单个简短英文短语才消重。含并列、标点、多句或重复单词时保留原译。
+        String words = source.toLowerCase(Locale.ROOT).replaceFirst("[.!?]$", "");
+        if (!words.matches("[a-z']+( [a-z']+){0,4}")) return zh;
+        Set<String> seen = new HashSet<>();
+        for (String word : words.split(" ")) {
+            if (!seen.add(word) || word.equals("and") || word.equals("or")) return zh;
+        }
+        return punctuated ? sentence.group(1) : phrase.group(1) + phrase.group(2);
+    }
+
+    private String translateTokens(int[] ids) {
         float[][][] hidden;
         long srcLen = ids.length + 1L;   // 末尾补 </s>
         try {
@@ -90,11 +151,7 @@ public final class Translator {
         } catch (Throwable t) {
             return null;
         }
-        String out = decode(hidden, (int) srcLen);
-        if (out != null && !out.isEmpty()) {
-            cache.put(src, out);
-        }
-        return out;
+        return decode(hidden, (int) srcLen);
     }
 
     private final Map<String, String> cache = new java.util.LinkedHashMap<String, String>(64, 0.75f, true) {
