@@ -80,7 +80,7 @@ public class SubtitleService extends Service {
     private static final int SAMPLE_RATE = 16000;
     private static final int CHUNK = 1600;           // 100ms
     private static final int IDLE_MS = 1600;         // 连续静音多久进入待机（不喂音频）
-    private static final int PAUSE_FLUSH_MS = SentenceSplitter.HOLD_QUIET_MS;   // 真停顿多久就把攒着的尾巴交出去
+    private static final int PAUSE_FLUSH_MS = 500; // 完整短答可先交，半句仍由分句器等待
     private static final long PARTIAL_TRANSLATION_MS = 1200;
     private static final int PARTIAL_MIN_WORDS = 3;
     private static final int PARTIAL_MAX_WORDS = 24;
@@ -89,7 +89,7 @@ public class SubtitleService extends Service {
     // rule3：语音累计超 20s 后，0.4s 静音即可切出（防止长句被 0.6s 拖太久）。
     // 让 Zipformer 自己切到更自然的句界，减少碎片；SentenceSplitter 再按句法重拼。
     private static final float EP_RULE1_SIL = 1.5f;
-    private static final float EP_RULE2_SIL = 0.6f;
+    private static final float EP_RULE2_SIL = PAUSE_FLUSH_MS / 1000f;
     private static final float EP_RULE3_SIL = 0.4f;
     private static final float EP_RULE3_LEN = 20.0f;
 
@@ -215,12 +215,7 @@ public class SubtitleService extends Service {
         setBadge("正在启动…");
 
         int code = intent.getIntExtra(EXTRA_CODE, 0);
-        Intent data;
-        if (Build.VERSION.SDK_INT >= 33) {
-            data = intent.getParcelableExtra(EXTRA_DATA, Intent.class);
-        } else {
-            data = intent.getParcelableExtra(EXTRA_DATA);
-        }
+        Intent data = projectionData(intent);
         if (!beginProjection(code, data)) {
             return START_NOT_STICKY;
         }
@@ -259,10 +254,14 @@ public class SubtitleService extends Service {
         }
     }
 
+    @SuppressWarnings("deprecation") // API 29–32 only support the untyped overload.
+    private Intent projectionData(Intent intent) {
+        return Build.VERSION.SDK_INT >= 33 ? intent.getParcelableExtra(EXTRA_DATA, Intent.class)
+                : intent.getParcelableExtra(EXTRA_DATA);
+    }
+
     private Notification buildNotification() {
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL)
-                : new Notification.Builder(this);
+        Notification.Builder b = new Notification.Builder(this, CHANNEL);
         b.setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("译声 · 实时字幕")
                 .setContentText("正在为屏幕上的声音生成字幕")
@@ -361,7 +360,7 @@ public class SubtitleService extends Service {
         cfg.setModelConfig(model);
         cfg.setEndpointConfig(endpoint);
         cfg.setEnableEndpoint(true);
-        cfg.setDecodingMethod("greedy_search");
+        cfg.setDecodingMethod("modified_beam_search");
         cfg.setMaxActivePaths(4);
         cfg.setBlankPenalty(0.0f);
         return cfg;
@@ -419,8 +418,11 @@ public class SubtitleService extends Service {
         // 底噪估计：旧代码只在「比底噪更安静」时才更新，等于只降不升，
         // 于是小音量语音被判成静音、嘈杂环境又永远不待机。改成快降慢升。
         float noiseFloor = 120f;
-        int quietMs = 0;
+        int quietSamples = 0;
         boolean active = false;
+        boolean speechSinceEndpoint = false;
+        float[] preRoll = new float[CHUNK];
+        int preRollLength = 0;
 
         while (mRunning) {
             int n;
@@ -466,16 +468,25 @@ public class SubtitleService extends Service {
             long now = System.currentTimeMillis();
 
             if (voiced) {
-                quietMs = 0;
+                speechSinceEndpoint = true;
+                quietSamples = 0;
                 if (!active) {
                     active = true;
                     setBadge("正在听…");
+                    if (preRollLength > 0) {
+                        mStream.acceptWaveform(preRollLength == CHUNK ? preRoll
+                                : java.util.Arrays.copyOf(preRoll, preRollLength), SAMPLE_RATE);
+                        preRollLength = 0;
+                    }
                 }
             } else {
-                quietMs += n * 1000 / SAMPLE_RATE;
+                quietSamples = Math.min(quietSamples + n, SAMPLE_RATE * 2);
             }
 
+            int quietMs = quietSamples * 1000 / SAMPLE_RATE;
             if (!active) {
+                for (int i = 0; i < n; i++) preRoll[i] = buffer[i] / 32768f;
+                preRollLength = n;
                 continue;
             }
 
@@ -484,9 +495,10 @@ public class SubtitleService extends Service {
                 flushRest(quietMs);
             }
             if (quietMs >= IDLE_MS) {
+                finishFragment(quietMs, speechSinceEndpoint);
+                speechSinceEndpoint = false;
                 flushRest(quietMs);
                 active = false;
-                clearPartial();
                 setBadge("待机中（安静）");
                 continue;
             }
@@ -497,7 +509,8 @@ public class SubtitleService extends Service {
                 for (int i = 0; i < n; i++) {
                     fbuf[i] = buffer[i] / 32768f;
                 }
-                mStream.acceptWaveform(fbuf, SAMPLE_RATE);
+                mStream.acceptWaveform(n == fbuf.length ? fbuf
+                        : java.util.Arrays.copyOf(fbuf, n), SAMPLE_RATE);
                 // Codex 复核：ready 时持续 decode 到不 ready 为止，不能只 if 一次
                 while (mAsr.isReady(mStream)) {
                     mAsr.decode(mStream);
@@ -512,33 +525,38 @@ public class SubtitleService extends Service {
             }
 
             if (mAsr.isEndpoint(mStream)) {
-                OnlineRecognizerResult r = mAsr.getResult(mStream);
-                String frag = r.getText();
-                // 端点后必须 reset，否则上下文串扰到下一句
-                mAsr.reset(mStream);
-                clearPartial();
-                if (frag != null && !frag.trim().isEmpty()) {
-                    // 置信度过滤首轮关闭（Codex 复核：ysProbs 不是词级置信度，阈值不可沿用），
-                    // 只靠 FILLER 拟声词过滤 + 底噪门控挡 BGM。归一成全小写喂断句器。
-                    String norm = frag.trim().toLowerCase();
-                    if (isFillerOnly(norm)) {
-                        mRejectRun++;
-                        if (mRejectRun >= 4) {
-                            mRejectRun = 0;
-                            mSplitter.clear();
-                        }
-                    } else {
-                        mRejectRun = 0;
-                        mSplitter.push(norm);
-                        drainSentences();
-                    }
-                }
-            } else if (++mPartialTick % 3 == 0) {
+                finishFragment(quietMs, speechSinceEndpoint);
+                speechSinceEndpoint = false;
+            } else if (speechSinceEndpoint && ++mPartialTick % 3 == 0) {
                 // 非端点时 getResult 返回当前 partial 文本（官方确认）
                 pushPartial(mAsr.getResult(mStream).getText(), now);
             }
         }
         setBadge("已停止");
+    }
+
+    private void finishFragment(int quietMs, boolean hadSpeech) {
+        String frag = hadSpeech ? mAsr.getResult(mStream).getText() : "";
+        // 端点后必须 reset，否则上下文串扰到下一句
+        mAsr.reset(mStream);
+        clearPartial();
+        if (frag != null && !frag.trim().isEmpty()) {
+            // 置信度过滤首轮关闭（Codex 复核：ysProbs 不是词级置信度，阈值不可沿用），
+            // 只靠 FILLER 拟声词过滤 + 底噪门控挡 BGM。归一成全小写喂断句器。
+            String norm = frag.trim().toLowerCase(Locale.ROOT);
+            if (isFillerOnly(norm)) {
+                mRejectRun++;
+                if (mRejectRun >= 4) {
+                    mRejectRun = 0;
+                    mSplitter.clear();
+                }
+            } else {
+                mRejectRun = 0;
+                mSplitter.push(norm);
+                drainSentences();
+                if (quietMs >= PAUSE_FLUSH_MS) flushRest(quietMs);
+            }
+        }
     }
 
     /** 把分句器里已经断好的句子全部取出来 */
@@ -674,14 +692,6 @@ public class SubtitleService extends Service {
         }
     }
 
-    static boolean startsContinuation(String text) {
-        return Text.startsContinuation(text);
-    }
-
-    static String stripTail(String s) {
-        return Text.stripTail(s);
-    }
-
     /** 补大写、补句号：翻译模型是按「正常句子」训练的，这样比裸词串准 */
     static String forMt(String s) {
         // 真正的实现在 Text / NounFix，这样 PC 模拟器跑的是同一份代码
@@ -780,8 +790,9 @@ public class SubtitleService extends Service {
         try {
             android.content.SharedPreferences sp =
                     getSharedPreferences("mt", Context.MODE_PRIVATE);
-            String appId = sp.getString("baidu_appid", "");
-            String secret = sp.getString("baidu_secret", "");
+            String[] pair = TranslationSettings.read(sp);
+            String appId = pair[0];
+            String secret = pair[1];
             if (appId != null && !appId.trim().isEmpty()
                     && secret != null && !secret.trim().isEmpty()) {
                 // 高级版（实名认证）QPS=10，本地限速 110ms；标准版 QPS=1 保持 1100ms
@@ -875,6 +886,15 @@ public class SubtitleService extends Service {
     private void queuePartialTranslation(String text, long now) {
         String previous = mPreviousPartial;
         mPreviousPartial = text;
+        if (!mLastPartialRequest.isEmpty()
+                && !(" " + text + " ").contains(" " + mLastPartialRequest + " ")) {
+            // 识别器改写了已送翻的词，正在推理的旧结果也必须失效。
+            mPendingPartial.set(null);
+            mLastPartialRequest = "";
+            mLastPartialRequestAt = 0;
+            applyPartialZh(++mPartialGeneration, "");
+            return;
+        }
         if (now - mLastPartialRequestAt < PARTIAL_TRANSLATION_MS) {
             return;
         }
@@ -1159,7 +1179,18 @@ public class SubtitleService extends Service {
         }
         mWindowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
 
-        LinearLayout root = new LinearLayout(this);
+        LinearLayout root = new LinearLayout(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (mLandscape) {
+                    int limit = Math.max(1, displaySize().y / 3);
+                    if (MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED) {
+                        limit = Math.min(limit, MeasureSpec.getSize(heightSpec));
+                    }
+                    heightSpec = MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST);
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
         root.setOrientation(LinearLayout.VERTICAL);
         // 底板不能再是整块实心黑：从底边（最新一句所在处）的半透明，往上渐变到全透明，
         // 旧句子自然淡出，画面只被压住一小条，不会被一整块黑框糊住。
@@ -1214,9 +1245,7 @@ public class SubtitleService extends Service {
         mBadge.setShadowLayer(dp(2), 0, dp(1), 0xCC000000);
         root.addView(mBadge);
 
-        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
+        int type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
 
         final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -1311,9 +1340,10 @@ public class SubtitleService extends Service {
         return Math.max(0, mLandscape ? Math.min(y, displaySize().y / 2) : y);
     }
 
+    @SuppressWarnings("deprecation") // Service window metrics can retain the pre-rotation bounds.
     private Point displaySize() {
         Point size = new Point();
-        mWindowManager.getDefaultDisplay().getSize(size);
+        getSystemService(DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY).getSize(size);
         return size;
     }
 
@@ -1400,7 +1430,7 @@ public class SubtitleService extends Service {
             mLandscapeScroll.addView(mScroll, new ScrollView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             mOverlay.addView(mLandscapeScroll, 0, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         } else if (!mLandscape && mLandscapeScroll != null) {
             mLandscapeScroll.removeView(mScroll);
             mOverlay.removeView(mLandscapeScroll);

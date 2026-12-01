@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -84,7 +84,7 @@ public final class OnlineTranslator {
                     + "&salt=" + form(salt)
                     + "&sign=" + form(sign);
 
-            connection = (HttpURLConnection) new URL(ENDPOINT).openConnection();
+            connection = (HttpURLConnection) URI.create(ENDPOINT).toURL().openConnection();
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(timeoutMs);
             connection.setReadTimeout(timeoutMs);

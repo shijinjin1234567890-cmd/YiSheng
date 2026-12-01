@@ -226,6 +226,11 @@ final class SentenceSplitter {
             return null;
         }
         int total = totalWords();
+        if (mFrags.size() >= 2 && isShortReply(joinFrags(0, 1))
+                && SUBJ.contains(cleanWord(mFrags.get(1)[0]))
+                && isComplete(joinFrags(1, 2))) {
+            return emitFirst(1);
+        }
         if (total < MIN_EMIT) {
             return null;
         }
@@ -282,7 +287,8 @@ final class SentenceSplitter {
             return null;
         }
         String s = joinFrags(0, mFrags.size());
-        if (quietMs < HOLD_QUIET_MS && totalWords() < HOLD_WORDS && !isComplete(s)) {
+        if (quietMs < HOLD_QUIET_MS && totalWords() < HOLD_WORDS && !isComplete(s)
+                && !isShortReply(s)) {
             return null;
         }
         mFrags.clear();
@@ -290,6 +296,10 @@ final class SentenceSplitter {
     }
 
     // ---------------- 内部实现 ----------------
+
+    private static boolean isShortReply(String text) {
+        return text.matches("(?i)yes|no|okay|thanks|thank you|good morning|good evening");
+    }
 
     private int totalWords() {
         int n = 0;
@@ -439,6 +449,15 @@ final class SentenceSplitter {
     }
 
     private static boolean hasPredicate(String[] raw) {
+        // 主格代词 + 动词 + 限定词宾语，例如 "we recalibrate the instruments"。
+        // 对这类结构无需枚举领域动词，同时排除 "we and the team" 一类名词短语。
+        if (raw.length >= 4 && cleanWord(raw[0]).matches("i|you|we|they")
+                && cleanWord(raw[2]).matches("the|a|an|my|your|our|their")
+                && cleanWord(raw[1]).matches("[a-z]{3,}")
+                && !BAD_TAIL.contains(cleanWord(raw[1])) && !NO_START.contains(cleanWord(raw[1]))
+                && !STRONG.contains(cleanWord(raw[1])) && !cleanWord(raw[1]).endsWith("ly")) {
+            return true;
+        }
         // 祈使句没有主语："Look at this" / "Call me back"
         if (raw.length >= 2 && VERBS.contains(cleanWord(raw[0]))) {
             return true;

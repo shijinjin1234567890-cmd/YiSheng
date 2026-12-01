@@ -306,8 +306,13 @@ public class MainActivity extends Activity {
 
         // 预填上次保存的 key
         android.content.SharedPreferences sp = getSharedPreferences("mt", MODE_PRIVATE);
-        mAppId.setText(sp.getString("baidu_appid", ""));
-        mSecret.setText(sp.getString("baidu_secret", ""));
+        try {
+            String[] pair = TranslationSettings.read(sp);
+            mAppId.setText(pair[0]);
+            mSecret.setText(pair[1]);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法读取已保存的翻译设置，请重新填写", Toast.LENGTH_LONG).show();
+        }
         mAdvanced.setChecked(sp.getBoolean("baidu_advanced", false));
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -318,11 +323,12 @@ public class MainActivity extends Activity {
     }
 
     private void saveTranslationSettings(String id, String secret, boolean advanced, String message) {
-        getSharedPreferences("mt", MODE_PRIVATE).edit()
-                .putString("baidu_appid", id)
-                .putString("baidu_secret", secret)
-                .putBoolean("baidu_advanced", advanced)
-                .apply();
+        try {
+            TranslationSettings.save(getSharedPreferences("mt", MODE_PRIVATE), id, secret, advanced);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法安全保存翻译设置", Toast.LENGTH_LONG).show();
+            return;
+        }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
