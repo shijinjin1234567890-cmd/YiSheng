@@ -29,5 +29,10 @@ build.sh
 # ===== 运行日志 =====
 *.log
 
+# ===== 内部交接/协作文档（不随公开仓库分发）=====
+AGENTS.md
+ASR-ENGINE-MIGRATION.md
+ASR-MIGRATION-DESIGN.md
+
 # 说明：模型 / SDK / AAR 等大文件现改由 Git LFS 管理（见 .gitattributes），
-# 不再 ignore。协作者 clone 前需先装 git-lfs。
+# 不再 ignore。clone 前需先装 git-lfs。

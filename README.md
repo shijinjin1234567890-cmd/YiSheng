@@ -4,38 +4,51 @@
 
 ---
 
-## 快速上手（协作者 10 分钟跑通）
+## 这是什么
 
-### 1. 装工具链（一次性）
+看英文视频、听英文播客时，把声音实时转成中文/英文字幕悬浮在屏幕顶部。所有识别和翻译都在手机本地完成（sherpa-onnx + ONNX Runtime），音频不离开设备，不需要任何网络或密钥。
 
-| 工具 | 版本要求 | 说明 |
-|---|---|---|
-| Git + Git LFS | 任意新版 | **必须先装 Git LFS**，否则 clone 下来的模型/sdk 是空指针占位符 |
-| JDK | 21（或 17） | 脚本会从 `JAVA_HOME` 环境变量找 `javac` |
-| Android SDK | build-tools 36.1.0 + platform android-34 | 本项目已把 SDK 放进仓库（`sdk/`，走 Git LFS），clone 下来即有，无需单独装 |
+## 功能
 
-> **Git LFS 安装**：`git lfs install`（装完后 `git lfs version` 能打印版本即成功）。
-> clone 时用普通 `git clone <url>` 即可，LFS 大文件会自动下载。
+- **实时悬浮字幕**：媒体投影抓取系统正在播放的声音，识别成英文、翻译成中文，字幕条顶部实时滚动
+- **全程离线**：识别（sherpa Zipformer-en）+ 翻译（Marian en→zh）模型内置在 APK 里，无网络依赖
+- **字幕可调**：字号、位置、显隐英文原文等，运行中可随时调整
 
-### 2. clone 并配置 JDK
+## 技术栈
+
+| 模块 | 方案 |
+|---|---|
+| 声音采集 | Android MediaProjection 媒体投影 |
+| 语音识别 | sherpa-onnx Zipformer-en int8（静态链接 AAR） |
+| 翻译 | Marian en→zh（fp16），ONNX Runtime 1.19.2 |
+| 打包 | 纯 JDK + Android SDK 手打包，不用 Gradle |
+
+**集成关键**：sherpa 使用静态链接版 AAR（ONNX Runtime 静态链接进 sherpa 的 so），与翻译侧独立的 ORT 1.19.2 互不冲突，避免同名 `libonnxruntime.so` 的符号版本冲突。
+
+## 构建
+
+### 前置条件
+
+| 工具 | 版本要求 |
+|---|---|
+| Git + Git LFS | 任意新版（必须先装 LFS，模型/SDK 走 LFS） |
+| JDK | 21（或 17） |
+| Android SDK | build-tools 36.1.0 + platform android-34 |
+
+> SDK 已随仓库提供（`sdk/`，走 Git LFS），clone 下来即有，无需单独安装。模型/AAR 等大文件也走 LFS，clone 前先 `git lfs install`。
+
+### 打包
 
 ```bash
-git clone <你的仓库地址>
-cd android-app
-export JAVA_HOME="C:\Program Files\Java\jdk-21"   # 改成你电脑的 JDK 路径（Windows Git Bash）
-```
-
-### 3. 打包
-
-```bash
+git clone https://github.com/shijinjin1234567890-cmd/YiSheng.git
+cd YiSheng
+export JAVA_HOME="/path/to/jdk-21"   # 改成你的 JDK 路径
 bash build-sub.sh
 ```
 
-产物在 `android-app/yisheng-<版本号>.apk`，文件名带版本号。
+产物为 `yisheng-<版本号>.apk`，文件名带版本号。
 
----
-
-## 目录结构（协作者看这里）
+## 目录结构
 
 | 路径 | 说明 |
 |---|---|
@@ -45,37 +58,8 @@ bash build-sub.sh
 | `assets/mt/` | 翻译模型（Marian fp16，随 APK 内置） |
 | `deps/` | 编译依赖（sherpa AAR / ORT / kotlin-stdlib，走 Git LFS） |
 | `sdk/` | Android SDK（build-tools + platform，走 Git LFS） |
-| `dl/` | 发布下载页 |
 | `sim/` | PC 回归模拟（断句/翻译逻辑改动先跑这里） |
-| `probe-sherpa/`、`build-probe.sh`、`build.sh` | 历史探针/旧脚本，**协作者不用管** |
 
----
+## 签名
 
-## 关键约定（务必先读）
-
-1. **大改动先交 Codex 审查**（git diff + 明确审查点），拿回结论、修完再往下走。
-2. **纯 JDK + Android SDK 手打包**，不用 Gradle。改代码后 `bash build-sub.sh` 验证编译。
-3. **改断句/翻译逻辑，先跑 `sim/` 模拟验证再发包**（避免反复下载 300MB 包）。
-4. **版本号只改 `AndroidManifestSub.xml`** 的 `versionCode`/`versionName`，脚本自动读出来命名产物。
-5. **产物文件名必须带版本号**——手机下载管理器会缓存同名文件。
-6. **代码用 ASCII 直引号**（`"` `'`），中文文案才用中文引号。
-
-### 签名说明
-
-`keystore.jks` **不进 git**（在 .gitignore 里）。你打包时会自动生成一个**你自己的独立签名**。注意：
-- 独立签名能正常安装运行；
-- 但和主开发者（WorkBuddy）的正式签名不同，**同一台手机上不能从正式版直接「升级」到你的签名包**（会提示签名不一致，需先卸载正式版再装你的包）。
-
-> 调试阶段用你自己的签名即可；正式发布由主开发者统一签名。
-
-### 当前技术状态
-
-- 识别引擎：**sherpa-onnx Zipformer-en int8**（1.98 起，已从 Vosk 迁移）
-- 翻译：Marian en→zh（fp16），ONNX Runtime 1.19.2
-- 集成关键：sherpa 用 **static-link 版 AAR**（ORT 静态链接进 sherpa 的 so），与翻译的 ORT 1.19.2 井水不犯河水，避免同名 `libonnxruntime.so` 符号版本冲突
-
----
-
-## 详细交接文档
-
-更完整的开发文档见 **[AGENTS.md](AGENTS.md)**（含断句器原理、坑清单、发布流程）。
+`keystore.jks` 不进 git（在 `.gitignore` 里），打包时会自动生成独立签名。调试阶段用你自己的签名即可。
