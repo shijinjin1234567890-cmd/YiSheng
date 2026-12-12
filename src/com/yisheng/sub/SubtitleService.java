@@ -110,7 +110,8 @@ public class SubtitleService extends Service {
     private volatile boolean mRunning;
 
     private Thread mMtWorker;
-    private volatile com.yisheng.mt.Translator mMt;
+    private String language = "en";
+    private volatile com.yisheng.mt.LocalTranslator mMt;
     private volatile com.yisheng.mt.OnlineTranslator mOnline;
     private volatile long mOnlineRetryAt;      // 熔断：此时间点前不再尝试在线
     private int mOnlineFailCount;
@@ -322,7 +323,7 @@ public class SubtitleService extends Service {
      * 5 个散文件（encoder/decoder/joiner/tokens/bpe）复制到 filesDir 后用绝对路径加载。
      */
     private File obtainAsrModel() throws IOException {
-        return ModelInstaller.ensure(this, BUNDLED_ASSET, BUNDLED_DIR, mInstallProgress);
+        return new File(getFilesDir(), BUNDLED_DIR);
     }
 
     /** 组装 sherpa Zipformer 流式识别配置（显式起测参数，非官方默认） */
@@ -382,9 +383,9 @@ public class SubtitleService extends Service {
             } catch (Throwable ignored) {
                 // sherpa 类的 companion 也会加载，这里只是多一层保险
             }
-            String language = getSharedPreferences("mt", MODE_PRIVATE).getString("source", "en");
+            language = getSharedPreferences("mt", MODE_PRIVATE).getString("source", "en");
             if ("ja".equals(language) || "ko".equals(language)) {
-                runWhisper(language);
+                runLanguageRecognizer(language);
                 return;
             }
             modelDir = obtainAsrModel();
@@ -544,17 +545,17 @@ public class SubtitleService extends Service {
     }
 
     /** 把分句器里已经断好的句子全部取出来 */
-    private void runWhisper(String language) throws IOException {
+    private void runLanguageRecognizer(String language) throws IOException {
         setBadge("加载日韩语音模型…");
-        File dir = ModelInstaller.ensure(this, "whisper", "whisper-base-int8-v1");
+        File dir = new File(getFilesDir(), Packs.recognition(language));
         com.k2fsa.sherpa.onnx.OfflineRecognizerConfig cfg =
                 new com.k2fsa.sherpa.onnx.OfflineRecognizerConfig();
         com.k2fsa.sherpa.onnx.OfflineModelConfig model = cfg.getModelConfig();
-        model.getWhisper().setEncoder(new File(dir, "base-encoder.int8.onnx").getPath());
-        model.getWhisper().setDecoder(new File(dir, "base-decoder.int8.onnx").getPath());
-        model.getWhisper().setLanguage(language);
-        model.getWhisper().setTask("translate");
-        model.setTokens(new File(dir, "base-tokens.txt").getPath());
+        String suffix = language.equals("ko") ? ".int8.onnx" : ".onnx";
+        model.getTransducer().setEncoder(new File(dir,"encoder-epoch-99-avg-1.int8.onnx").getPath());
+        model.getTransducer().setDecoder(new File(dir,"decoder-epoch-99-avg-1"+suffix).getPath());
+        model.getTransducer().setJoiner(new File(dir,"joiner-epoch-99-avg-1"+suffix).getPath());
+        model.setTokens(new File(dir,"tokens.txt").getPath());
         model.setNumThreads(Math.min(4, Runtime.getRuntime().availableProcessors()));
         final com.k2fsa.sherpa.onnx.OfflineRecognizer recognizer =
                 new com.k2fsa.sherpa.onnx.OfflineRecognizer(null, cfg);
@@ -568,8 +569,8 @@ public class SubtitleService extends Service {
                     try {
                         stream.acceptWaveform(samples, SAMPLE_RATE);
                         recognizer.decode(stream);
-                        String english = recognizer.getResult(stream).getText().trim();
-                        if (mRunning && !english.isEmpty()) commitSentence(english, true);
+                        String original = recognizer.getResult(stream).getText().trim();
+                        if (mRunning && !original.isEmpty()) commitSentence(original, true);
                     } finally {
                         stream.release();
                     }
@@ -708,7 +709,7 @@ public class SubtitleService extends Service {
 
     /** 交出一句完整的话：立刻上屏英文，中文等翻译回来按 id 填进同一行 */
     private void commitSentence(String raw, boolean structural) {
-        final String text = forMt(raw);
+        final String text = "en".equals(language) ? forMt(raw) : raw.trim();
         if (text.isEmpty()) {
             return;
         }
@@ -841,27 +842,26 @@ public class SubtitleService extends Service {
         mMtWorker = new Thread(new Runnable() {
             @Override
             public void run() {
-                com.yisheng.mt.Translator t;
+                com.yisheng.mt.LocalTranslator t;
                 initOnline();
                 try {
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
                     setBadge(mOnline != null ? "在线翻译就绪，加载离线兜底…" : "准备翻译模型（首次约 10 秒）…");
-                    File dir = ModelInstaller.ensure(SubtitleService.this, "mt", "mt",
-                            new ModelInstaller.Progress() {
-                                @Override
-                                public void onStep(String message) {
-                                    setBadge(message);
-                                }
-                            });
-                    setBadge("加载翻译模型…");
-                    int th = Math.min(4, Runtime.getRuntime().availableProcessors());
-                    t = new com.yisheng.mt.Translator(dir, th, 2);
+                    boolean direct = !"en".equals(language);
+                    String modelName = direct ? "m2m100-v1" : "mt";
+                    File dir = new File(getFilesDir(),modelName);
+                    t = null;
+                    if (mOnline == null || new Packs(SubtitleService.this).ready(modelName)) {
+                        setBadge("加载翻译模型…");
+                        int th=Math.min(4,Runtime.getRuntime().availableProcessors());
+                        t=direct ? new com.yisheng.mt.DirectTranslator(dir,language,th) : new com.yisheng.mt.Translator(dir,th,2);
+                    }
                     mMt = t;
                     setBadge(mOnline != null ? "正在听…（在线翻译）" : "正在听…（离线翻译）");
                 } catch (Throwable e) {
                     Log.e(TAG, "翻译模型加载失败", e);
                     CrashGuard.save(SubtitleService.this, "loadTranslator", e);
-                    setBadge("翻译不可用，只显示英文（" + e.getClass().getSimpleName() + "）");
+                    setBadge("翻译不可用，只显示原文（" + e.getClass().getSimpleName() + "）");
                     mHandler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -928,17 +928,18 @@ public class SubtitleService extends Service {
     }
 
     /** 在线优先、离线兜底：在线失败（断网/限流/未配 key）退回本地模型；连续失败熔断 30 秒别傻等 */
-    private String translateHybrid(com.yisheng.mt.Translator local, String text) {
+    private String translateHybrid(com.yisheng.mt.LocalTranslator local, String text) throws Exception {
         com.yisheng.mt.OnlineTranslator on = mOnline;
         long now = System.currentTimeMillis();
         if (on != null && now >= mOnlineRetryAt) {
-            String zh = on.translate(text);
+            String zh = on.translate(text, language);
             if (zh != null && !zh.isEmpty()) {
                 mOnlineFailCount = 0;
                 return zh;
             }
             if (on.wasLocallyRateLimited()) {
-                return local != null ? local.translate(text) : null;
+                if (local == null) setBadge("在线翻译暂不可用，勾选仅离线翻译可下载离线包");
+            return local != null ? local.translate(text) : null;
             }
             mOnlineFailCount++;
             if (mOnlineFailCount >= 3) {
@@ -946,7 +947,8 @@ public class SubtitleService extends Service {
                 mOnlineFailCount = 0;
             }
         }
-        return local != null ? local.translate(text) : null;
+        if (local == null) setBadge("在线翻译暂不可用，勾选仅离线翻译可下载离线包");
+            return local != null ? local.translate(text) : null;
     }
 
     private void applyZh(final long id, final long version, final String zh) {
@@ -1534,4 +1536,6 @@ public class SubtitleService extends Service {
         return Math.round(getResources().getDisplayMetrics().density * v);
     }
 }
+
+
 

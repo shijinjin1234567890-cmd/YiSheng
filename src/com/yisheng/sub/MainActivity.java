@@ -42,7 +42,9 @@ public class MainActivity extends Activity {
         mProjectionManager = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
 
         try {
+            packs = new Packs(this);
             buildUi();
+            refreshPlan();
         } catch (Throwable t) {
             CrashGuard.save(this, "MainActivity.onCreate", t);
             showFatal(t);
@@ -103,7 +105,7 @@ public class MainActivity extends Activity {
         ver.setPadding(0, 0, 0, dp(18));
         root.addView(ver);
 
-        root.addView(buildCard("字幕语言", "选择视频的语音，再点开始。日语和韩语先在手机上译成英文，再译成中文；小字显示中转英文。"));
+        root.addView(buildCard("字幕语言", "选择视频的语音，再点开始。日语和韩语先在手机上识别为原文，再直接译成中文字幕。小字显示原文。"));
         android.content.SharedPreferences prefs = getSharedPreferences("mt", MODE_PRIVATE);
         android.widget.RadioGroup group = new android.widget.RadioGroup(this);
         group.setOrientation(LinearLayout.HORIZONTAL);
@@ -118,19 +120,22 @@ public class MainActivity extends Activity {
             group.addView(choice);
             if (codes[i].equals(prefs.getString("source", "en"))) group.check(choice.getId());
         }
-        group.setOnCheckedChangeListener((g, id) ->
-                prefs.edit().putString("source", (String) g.findViewById(id).getTag()).apply());
+        group.setOnCheckedChangeListener((g, id) -> {
+                prefs.edit().putString("source", (String) g.findViewById(id).getTag()).apply(); selectionChanged(); });
         root.addView(group);
         android.widget.CheckBox offline = new android.widget.CheckBox(this);
         offline.setText("仅离线翻译（关闭后优先使用已配置的在线翻译）");
         offline.setTextColor(Color.WHITE);
         offline.setChecked(prefs.getBoolean("offline_only", false));
-        offline.setOnCheckedChangeListener((button, checked) ->
-                prefs.edit().putBoolean("offline_only", checked).apply());
+        offline.setOnCheckedChangeListener((button, checked) -> {
+                prefs.edit().putBoolean("offline_only", checked).apply(); selectionChanged(); });
         root.addView(offline);
+        packInfo = new TextView(this);
+        packInfo.setTextColor(Color.parseColor("#B9C8DF"));
+        packInfo.setPadding(0, dp(8), 0, dp(8));
+        root.addView(packInfo);
         root.addView(buildMtCard());
         root.addView(buildCard("想关掉它", "长按字幕条，或者回到这里点停止。"));
-        root.addView(buildCard("第一次会慢一点", "首次启动要把离线翻译模型搬到手机上，约 30 秒，之后都很快。"));
 
         // 底部固定区：状态 + 两个按钮，永远在屏幕内
         LinearLayout bottom = new LinearLayout(this);
@@ -155,7 +160,7 @@ public class MainActivity extends Activity {
         mStartBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                begin();
+                prepareSelection();
             }
         });
         bottom.addView(mStartBtn, new LinearLayout.LayoutParams(
@@ -233,7 +238,7 @@ public class MainActivity extends Activity {
         card.addView(l);
 
         TextView b = new TextView(this);
-        b.setText("不填也行：走本地离线翻译，能懂但俚语会翻歪。\n填了百度翻译的 key，有网时翻译更准，断网自动退回本地。\n到 fanyi-api.baidu.com 免费开通「通用翻译」，就能拿到 APP ID 和密钥。");
+        b.setText("不填也行：走本地离线翻译，能懂但俚语会翻歪。\n填了百度翻译的 key，有网时翻译更准，已下载离线包时，断网会退回本地。\n到 fanyi-api.baidu.com 免费开通「通用翻译」，就能拿到 APP ID 和密钥。");
         b.setTextColor(Color.parseColor("#B9C8DF"));
         b.setTextSize(13.5f);
         b.setPadding(0, dp(7), 0, dp(8));
@@ -293,6 +298,7 @@ public class MainActivity extends Activity {
                         .putString("baidu_secret", sec)
                         .putBoolean("baidu_advanced", mAdvanced.isChecked())
                         .apply();
+                selectionChanged();
                 Toast.makeText(MainActivity.this,
                         TextUtils.isEmpty(id) || TextUtils.isEmpty(sec)
                                 ? "已保存，将使用本地离线翻译"
@@ -342,6 +348,75 @@ public class MainActivity extends Activity {
         lp.bottomMargin = dp(10);
         card.setLayoutParams(lp);
         return card;
+    }
+
+    private Packs packs;
+    private TextView packInfo;
+    private Thread download;
+    private int selectionVersion;
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("mt", MODE_PRIVATE);
+    }
+
+    private void selectionChanged() {
+        selectionVersion++;
+        if (download != null) download.interrupt();
+        refreshPlan();
+    }
+
+    private void refreshPlan() {
+        if (packInfo == null || mStartBtn == null || download != null) return;
+        String language = prefs().getString("source", "en");
+        String label = language.equals("ja") ? "日语" : language.equals("ko") ? "韩语" : "英语";
+        boolean offline = Packs.needsOffline(prefs());
+        long size = packs.missing(language, offline);
+        String components = label + "专用识别包";
+        if (offline) components += language.equals("en") ? " + 英译中离线包" : " + 日韩共用中文直译模型";
+        packInfo.setText(components + "\n" + (size > 0 ? "还需下载约 " + ((size + 999999)/1000000) + " MB" : "文件已就绪"));
+        mStartBtn.setText(size > 0 ? "下载所选语言文件" : "开始看字幕");
+    }
+
+    private void prepareSelection() {
+        if (download != null) {
+            download.interrupt();
+            return;
+        }
+        String language = prefs().getString("source", "en");
+        boolean offline = Packs.needsOffline(prefs());
+        int version = selectionVersion;
+        boolean needsDownload = packs.missing(language, offline) > 0;
+        mStartBtn.setText("暂停准备");
+        download = new Thread(() -> {
+            String error = null;
+            try {
+                packs.prepare(language, offline, message -> runOnUiThread(() -> {
+                    if (version == selectionVersion && !isDestroyed()) mStatus.setText(message);
+                }));
+            } catch (Exception e) {
+                error = Thread.currentThread().isInterrupted() ? "已暂停，可继续下载" : "准备失败：" + e.getMessage();
+            }
+            final String result = error;
+            runOnUiThread(() -> {
+                download = null;
+                if (isDestroyed() || isFinishing()) return;
+                refreshPlan();
+                if (version != selectionVersion) return;
+                if (result != null) {
+                    mStatus.setText(result);
+                    return;
+                }
+                mStatus.setText("所选文件已就绪");
+                if (!needsDownload) begin();
+            });
+        }, "model-download");
+        download.start();
+    }
+
+    @Override protected void onDestroy() {
+        selectionVersion++;
+        if (download != null) download.interrupt();
+        super.onDestroy();
     }
 
     private void begin() {
@@ -453,4 +528,6 @@ public class MainActivity extends Activity {
         return getResources().getDisplayMetrics().density * v;
     }
 }
+
+
 
