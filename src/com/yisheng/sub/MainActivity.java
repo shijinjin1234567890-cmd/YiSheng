@@ -103,8 +103,31 @@ public class MainActivity extends Activity {
         ver.setPadding(0, 0, 0, dp(18));
         root.addView(ver);
 
-        root.addView(buildCard("怎么用", "点下面的按钮 → 系统问要不要录制或投放 → 选「立即开始」。\n然后切到抖音、B 站、播放器，随便放个英文视频。\n字幕条会浮在屏幕下方，可以按住上下拖。"));
-        root.addView(buildCard("现在能做什么", "手机先认出英文，再翻成中文，两行一起显示：大字是中文，小字是英文。\n识别在本地（快、不耗流量），翻译优先走在线，断网自动退回本地。"));
+        root.addView(buildCard("字幕语言", "选择视频的语音，再点开始。日语和韩语先在手机上译成英文，再译成中文；小字显示中转英文。"));
+        android.content.SharedPreferences prefs = getSharedPreferences("mt", MODE_PRIVATE);
+        android.widget.RadioGroup group = new android.widget.RadioGroup(this);
+        group.setOrientation(LinearLayout.HORIZONTAL);
+        String[] codes = {"en", "ja", "ko"};
+        String[] labels = {"英语", "日语", "韩语"};
+        for (int i = 0; i < codes.length; i++) {
+            android.widget.RadioButton choice = new android.widget.RadioButton(this);
+            choice.setId(View.generateViewId());
+            choice.setTag(codes[i]);
+            choice.setText(labels[i]);
+            choice.setTextColor(Color.WHITE);
+            group.addView(choice);
+            if (codes[i].equals(prefs.getString("source", "en"))) group.check(choice.getId());
+        }
+        group.setOnCheckedChangeListener((g, id) ->
+                prefs.edit().putString("source", (String) g.findViewById(id).getTag()).apply());
+        root.addView(group);
+        android.widget.CheckBox offline = new android.widget.CheckBox(this);
+        offline.setText("仅离线翻译（关闭后优先使用已配置的在线翻译）");
+        offline.setTextColor(Color.WHITE);
+        offline.setChecked(prefs.getBoolean("offline_only", false));
+        offline.setOnCheckedChangeListener((button, checked) ->
+                prefs.edit().putBoolean("offline_only", checked).apply());
+        root.addView(offline);
         root.addView(buildMtCard());
         root.addView(buildCard("想关掉它", "长按字幕条，或者回到这里点停止。"));
         root.addView(buildCard("第一次会慢一点", "首次启动要把离线翻译模型搬到手机上，约 30 秒，之后都很快。"));
@@ -430,3 +453,4 @@ public class MainActivity extends Activity {
         return getResources().getDisplayMetrics().density * v;
     }
 }
+

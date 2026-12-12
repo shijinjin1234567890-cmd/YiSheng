@@ -43,6 +43,8 @@ cd "$APP_DIR"
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/aar"
 
+# Fetch and verify the multilingual Whisper model before packaging.
+python "$APP_DIR/fetch_whisper.py"
 echo "[1/9] 解包 sherpa(static-link) / ORT(1.19.2 完整)"
 # sherpa 用 static-link 版：ORT 静态链接进 libsherpa-onnx-jni.so，不再依赖外部 libonnxruntime.so
 # 翻译用 1.19.2 完整版：libonnxruntime.so + libonnxruntime4j_jni.so 自洽配对
@@ -91,8 +93,8 @@ rm -rf "$OUT/classes"
 mkdir -p "$OUT/classes"
 # 注意：编译失败必须让脚本停下，绝不能再把错误吞掉
 CP_W="$PLATFORM_W;$(cygpath -w "$OUT/aar/sherpa.jar");$(cygpath -w "$OUT/aar/ort.jar");$(cygpath -w "$KOTLIN")"
-"$JAVA_BIN/javac.exe" -g -source 8 -target 8 -nowarn -encoding UTF-8 \
-    -bootclasspath "$PLATFORM_W" \
+"$JAVA_BIN/javac.exe" -g --release 8 -nowarn -encoding UTF-8 \
+    \
     -cp "$CP_W" \
     -d "$(cygpath -w "$OUT/classes")" $SRC_FILES
 CLASS_COUNT=$(find "$OUT/classes" -name "*.class" | wc -l | tr -d ' ')

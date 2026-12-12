@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.yisheng.sub"
-    android:versionCode="27"
-    android:versionName="1.98">
+    package="com.yisheng.sub.jako"
+    android:versionCode="28"
+    android:versionName="1.99-jako">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
 
@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:label="译声"
+        android:label="译声日韩版"
         android:icon="@drawable/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
@@ -23,9 +23,9 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.yisheng.sub.MainActivity"
             android:exported="true"
-            android:label="译声">
+            android:label="译声日韩版">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -33,8 +33,9 @@
         </activity>
 
         <service
-            android:name=".SubtitleService"
+            android:name="com.yisheng.sub.SubtitleService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>
+

@@ -382,6 +382,11 @@ public class SubtitleService extends Service {
             } catch (Throwable ignored) {
                 // sherpa 类的 companion 也会加载，这里只是多一层保险
             }
+            String language = getSharedPreferences("mt", MODE_PRIVATE).getString("source", "en");
+            if ("ja".equals(language) || "ko".equals(language)) {
+                runWhisper(language);
+                return;
+            }
             modelDir = obtainAsrModel();
             setBadge("加载模型…");
             mAsr = new OnlineRecognizer(null, buildAsrConfig(modelDir));
@@ -539,6 +544,78 @@ public class SubtitleService extends Service {
     }
 
     /** 把分句器里已经断好的句子全部取出来 */
+    private void runWhisper(String language) throws IOException {
+        setBadge("加载日韩语音模型…");
+        File dir = ModelInstaller.ensure(this, "whisper", "whisper-base-int8-v1");
+        com.k2fsa.sherpa.onnx.OfflineRecognizerConfig cfg =
+                new com.k2fsa.sherpa.onnx.OfflineRecognizerConfig();
+        com.k2fsa.sherpa.onnx.OfflineModelConfig model = cfg.getModelConfig();
+        model.getWhisper().setEncoder(new File(dir, "base-encoder.int8.onnx").getPath());
+        model.getWhisper().setDecoder(new File(dir, "base-decoder.int8.onnx").getPath());
+        model.getWhisper().setLanguage(language);
+        model.getWhisper().setTask("translate");
+        model.setTokens(new File(dir, "base-tokens.txt").getPath());
+        model.setNumThreads(Math.min(4, Runtime.getRuntime().availableProcessors()));
+        final com.k2fsa.sherpa.onnx.OfflineRecognizer recognizer =
+                new com.k2fsa.sherpa.onnx.OfflineRecognizer(null, cfg);
+        java.util.concurrent.ArrayBlockingQueue<float[]> queue =
+                new java.util.concurrent.ArrayBlockingQueue<>(3);
+        Thread decoder = new Thread(() -> {
+            try {
+                while (mRunning && !Thread.currentThread().isInterrupted()) {
+                    float[] samples = queue.take();
+                    com.k2fsa.sherpa.onnx.OfflineStream stream = recognizer.createStream();
+                    try {
+                        stream.acceptWaveform(samples, SAMPLE_RATE);
+                        recognizer.decode(stream);
+                        String english = recognizer.getResult(stream).getText().trim();
+                        if (mRunning && !english.isEmpty()) commitSentence(english, true);
+                    } finally {
+                        stream.release();
+                    }
+                }
+            } catch (InterruptedException done) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable error) {
+                CrashGuard.save(this, "whisper", error);
+                if (mRunning) fail("日韩语音识别失败");
+            } finally {
+                recognizer.release();
+            }
+        }, "whisper-decoder");
+        decoder.start();
+        try {
+            if (!mRunning || !startAudio()) return;
+            startTranslation();
+            short[] chunk = new short[CHUNK];
+            float[] phrase = new float[SAMPLE_RATE * 8];
+            int used = 0, quiet = 0;
+            while (mRunning) {
+                int n = mRecord.read(chunk, 0, Math.min(CHUNK, phrase.length - used));
+                if (n < 0) {
+                    if (mRunning) fail("系统音频采集中断");
+                    return;
+                }
+                if (n == 0) continue;
+                long energy = 0;
+                for (int i = 0; i < n; i++) energy += (long) chunk[i] * chunk[i];
+                boolean voiced = energy > (long) n * 80 * 80;
+                if (used == 0 && !voiced) continue;
+                quiet = voiced ? 0 : quiet + n;
+                for (int i = 0; i < n; i++) phrase[used++] = chunk[i] / 32768f;
+                if (used == phrase.length || quiet >= SAMPLE_RATE * 3 / 4) {
+                    if (used - quiet >= SAMPLE_RATE / 4 &&
+                            !queue.offer(java.util.Arrays.copyOf(phrase, used))) {
+                        setBadge("识别跟不上播放速度，已跳过一段");
+                    }
+                    used = quiet = 0;
+                }
+            }
+        } finally {
+            decoder.interrupt();
+        }
+    }
+
     private void drainSentences() {
         String s;
         while ((s = mSplitter.pollReady()) != null) {
@@ -835,6 +912,7 @@ public class SubtitleService extends Service {
         try {
             android.content.SharedPreferences sp =
                     getSharedPreferences("mt", Context.MODE_PRIVATE);
+            if (sp.getBoolean("offline_only", false)) return;
             String appId = sp.getString("baidu_appid", "");
             String secret = sp.getString("baidu_secret", "");
             if (appId != null && !appId.trim().isEmpty()
@@ -1456,3 +1534,4 @@ public class SubtitleService extends Service {
         return Math.round(getResources().getDisplayMetrics().density * v);
     }
 }
+
